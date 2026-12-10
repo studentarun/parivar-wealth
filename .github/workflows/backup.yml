@@ -1,0 +1,47 @@
+name: Nightly database backup
+on:
+  schedule:
+    - cron: '30 21 * * *'   # 3:00 AM IST every day
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Install Postgres 17 client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17
+
+      - name: Dump database
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          mkdir backup && cd backup
+          PG=/usr/lib/postgresql/17/bin
+          # App data: all tables, rules and functions in the public schema
+          $PG/pg_dump "$DB_URL" --schema=public --format=custom --file=public.dump
+          # Login accounts, so family members keep their existing passwords
+          $PG/pg_dump "$DB_URL" --data-only --table=auth.users --table=auth.identities --file=auth.sql
+          # List of uploaded photos (file names only - not the images themselves)
+          $PG/pg_dump "$DB_URL" --data-only --table=storage.objects --file=storage-objects.sql
+          ls -lh
+
+      - name: Encrypt
+        env:
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          tar czf backup.tar.gz backup
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$PASS" \
+              --symmetric --cipher-algo AES256 -o "parivar-backup-$(date +%F).tar.gz.gpg" backup.tar.gz
+          rm -rf backup backup.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parivar-backup-${{ github.run_id }}
+          path: parivar-backup-*.tar.gz.gpg
+          retention-days: 30
