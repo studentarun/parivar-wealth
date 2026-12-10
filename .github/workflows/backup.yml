@@ -21,14 +21,20 @@ jobs:
         env:
           DB_URL: ${{ secrets.SUPABASE_DB_URL }}
         run: |
+          # Clean up stray spaces/quotes pasted with the secret, then sanity-check it
+          DB_URL="$(printf '%s' "$DB_URL" | tr -d '[:space:]' | sed -e "s/^[\"']//" -e "s/[\"']\$//")"
+          case "$DB_URL" in
+            postgres://*|postgresql://*) echo "SUPABASE_DB_URL looks OK (length ${#DB_URL})" ;;
+            *) echo "SUPABASE_DB_URL is empty or does not start with postgresql:// (length ${#DB_URL}, starts with '${DB_URL:0:4}')"; exit 1 ;;
+          esac
           mkdir backup && cd backup
           PG=/usr/lib/postgresql/17/bin
           # App data: all tables, rules and functions in the public schema
-          $PG/pg_dump "$DB_URL" --schema=public --format=custom --file=public.dump
+          $PG/pg_dump --dbname="$DB_URL" --schema=public --format=custom --file=public.dump
           # Login accounts, so family members keep their existing passwords
-          $PG/pg_dump "$DB_URL" --data-only --table=auth.users --table=auth.identities --file=auth.sql
+          $PG/pg_dump --dbname="$DB_URL" --data-only --table=auth.users --table=auth.identities --file=auth.sql
           # List of uploaded photos (file names only - not the images themselves)
-          $PG/pg_dump "$DB_URL" --data-only --table=storage.objects --file=storage-objects.sql
+          $PG/pg_dump --dbname="$DB_URL" --data-only --table=storage.objects --file=storage-objects.sql
           ls -lh
 
       - name: Encrypt
