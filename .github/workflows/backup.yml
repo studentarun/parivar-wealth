@@ -27,6 +27,9 @@ jobs:
             postgres://*|postgresql://*) echo "SUPABASE_DB_URL looks OK (length ${#DB_URL})" ;;
             *) echo "SUPABASE_DB_URL is empty or does not start with postgresql:// (length ${#DB_URL}, starts with '${DB_URL:0:4}')"; exit 1 ;;
           esac
+          # Percent-encode the password so special characters like @ # / ? don't break the link
+          DB_URL="$(python3 -c 'import os,urllib.parse as u;s=os.environ["DB_URL"];sch,rest=s.split("://",1);cred,host=rest.rsplit("@",1);usr,pw=cred.split(":",1);print(sch+"://"+usr+":"+u.quote(u.unquote(pw),safe="")+"@"+host)')"
+          echo "::add-mask::$DB_URL"
           mkdir backup && cd backup
           PG=/usr/lib/postgresql/17/bin
           # App data: all tables, rules and functions in the public schema
