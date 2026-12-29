@@ -23,8 +23,8 @@ Family portfolio tracker, tax planner and FIRE calculator. Runs free:
 6. Actions → "Nightly prices & SIPs" → Run workflow once to load today's prices.
 
 ## Everyday use
-- **Update from Excel:** upload the same workbook as often as you like. Only new entries are added; corrections, duplicates and removed rows are shown before saving.
-- **Backup & restore:** one `.json` file with all data (and photos). It is not encrypted, so keep it private.
+- **Excel:** export everything (investments plus one sheet per kind of wealth), edit, and upload the same workbook as often as you like. Only new entries are added; corrections, duplicates and removed rows are shown before saving.
+- **Backup & restore:** one `.zip` with all data, photos, files and the Excel tracker (older `.json` backups still open). An automatic nightly copy to Google Drive is set up on the same page. It is not encrypted, so keep it private.
 - **SIPs:** added by the nightly job, and also when an app user with "add" permission opens the app, if the price is already stored.
 
 ## Develop

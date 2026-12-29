@@ -31,7 +31,7 @@ export default function Wealth() {
   ]
   const alerts = nw.items.flatMap((x) => x.v.alerts.map((al) => ({ ...al, x })))
   return (
-    <Page title="Wealth" actions={can('add') && <Link to="/wealth/new"><Btn small>+ Add</Btn></Link>}>
+    <Page title="Wealth" actions={<div className="flex gap-2">{can('settings') && <Link to="/more/import"><Btn small variant="ghost">Excel</Btn></Link>}{can('add') && <Link to="/wealth/new"><Btn small>Add</Btn></Link>}</div>}>
       <Chips value={who} onChange={setWho} options={[{ v: 'all', label: 'Whole family' }, ...visibleHolders.map((h) => ({ v: h.id, label: h.name }))]} />
       <Card>
         <div className="text-xs text-slate-500">Net worth (everything owned − loans)</div>
@@ -94,7 +94,7 @@ export default function Wealth() {
             <div className="divide-y divide-slate-100">
               {list.map(({ a, v }) => (
                 <Link key={a.id} to={`/wealth/${a.id}`} className="flex items-center gap-3 py-2.5 hover:bg-slate-50">
-                  {a.photos?.length ? <span className="text-xs text-slate-400">{a.photos.length} {a.photos.length === 1 ? 'photo' : 'photos'}</span> : null}
+                  {a.photos?.length ? <span className="text-xs text-slate-400">{a.photos.length} {a.photos.length === 1 ? 'file' : 'files'}</span> : null}
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium">{a.name}</div>
                     <div className="flex flex-wrap gap-1.5 text-xs text-slate-500">

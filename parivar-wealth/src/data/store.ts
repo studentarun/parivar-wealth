@@ -32,7 +32,7 @@ export interface Store {
   signOut(): Promise<void>
   /** move every entry and SIP of one family member to another (to merge duplicates) */
   reassignHolder(from: string, to: string): Promise<void>
-  /** photos: upload a (compressed) image, returns a storage path; photoUrl gives a viewable link */
+  /** photos and files: upload one, returns a storage path; photoUrl gives a viewable link */
   uploadPhoto(blob: Blob, name: string): Promise<string>
   photoUrl(path: string): Promise<string>
   removePhoto(path: string): Promise<void>
@@ -49,8 +49,8 @@ export interface Store {
   upsert(table: Table, rows: object[], ignore?: boolean): Promise<void>
   removeMany(table: Table, ids: string[]): Promise<void>
   allSettings(): Promise<Record<string, unknown>>
-  /** photo as a data: URL, for the backup file */
-  photoData(path: string): Promise<string>
+  /** a saved photo or file itself, for the backup */
+  fileBlob(path: string): Promise<Blob>
   /** put a backed-up photo back; returns the path to store on the asset */
   putPhoto(path: string, blob: Blob): Promise<string>
 }
@@ -65,6 +65,7 @@ export function errText(e: unknown): string {
   if (/failed to fetch|networkerror|load failed/i.test(m)) return 'no connection to the database. Check your internet and try again'
   if (/dynamically imported module|importing a module/i.test(m)) return 'the app was updated while this page was open. Reload the page and try again'
   if (x?.code === '42501' || /row-level security/i.test(m)) return "your login doesn't have permission for this. Ask the family admin"
+  if (/exceeded the maximum allowed size|payload too large/i.test(m)) return 'the file is too big for the storage limit'
   if (/bucket not found/i.test(m)) return 'photo storage is not set up in Supabase. Run supabase/migrate-003-storage.sql in the SQL Editor once'
   if (/jwt expired/i.test(m)) return 'your login has expired. Sign in again'
   if (x?.details && !m.includes(x.details)) m += ` (${x.details})`

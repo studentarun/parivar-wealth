@@ -6,7 +6,11 @@ import { fmtDate } from '../../core/dates'
 import { newSipsOnly } from '../../core/detect'
 import { reconcile, type BookTxn, type SheetTxn } from '../../core/reconcile'
 import { priceKey, type Holder, type Instrument, type Txn } from '../../core/types'
+import { download, XLSX_TYPE } from '../../app/download'
+import type { Asset } from '../../core/assets'
 import type { ImportPlan } from '../../data/importExcel'
+import type { WealthPlan } from '../../data/wealthSheets'
+import { useExport } from './useExport'
 import { errText } from '../../data/store'
 
 const REL: Record<string, string> = { tarun: 'self', anu: 'wife', anushree: 'wife', papa: 'father', maa: 'mother' }
@@ -42,8 +46,13 @@ function List({ rows, name, holder }: { rows: { key: string; date: string; units
   )
 }
 
+const EMPTY: ImportPlan = { holders: [], instruments: [], txns: [], prices: [], sips: [], schemes: [], warnings: [], asOf: '' }
+
 export default function Import() {
-  const { db, store, reload, can } = useApp()
+  const { db, d, store, reload, can } = useApp()
+  const exportBook = useExport()
+  const [wealth, setWealth] = useState<WealthPlan | null>(null)
+  const [invest, setInvest] = useState(true)
   const [plan, setPlan] = useState<ImportPlan | null>(null)
   const [fileName, setFileName] = useState('')
   const [sipOff, setSipOff] = useState<Record<string, boolean>>({})
@@ -53,7 +62,7 @@ export default function Import() {
   const [dropMissing, setDropMissing] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const [done, setDone] = useState<{ added: number; fixed: number; removed: number; sips: number } | null>(null)
+  const [done, setDone] = useState<{ added: number; fixed: number; removed: number; sips: number; wealth: number } | null>(null)
   const running = useRef(false)
 
   // What does the sheet have that the app doesn't?
@@ -71,11 +80,12 @@ export default function Import() {
     return { ...r, sips }
   }, [plan, db])
 
-  if (!can('settings')) return <Page title="Update from Excel" back>Only the admin can upload the tracker.</Page>
+  if (!can('settings')) return <Page title="Excel" back>Only the admin can upload the tracker.</Page>
 
   const onFile = async (f: File) => {
     setErr(null)
     setPlan(null)
+    setWealth(null)
     setDone(null)
     setDropDup(false)
     setDropMissing(false)
@@ -87,11 +97,29 @@ export default function Import() {
         throw new Error('The phone could not open this file. If it is in Google Drive, download it to the phone first, then choose the downloaded copy.')
       })
       if (!buf.byteLength) throw new Error('This file is empty. Download it again and retry.')
-      const { parseWorkbook } = await import('../../data/importExcel')
+      const [{ hasInvestments, openWorkbook, parseWorkbook }, { parseWealth }] = await Promise.all([import('../../data/importExcel'), import('../../data/wealthSheets')])
       await new Promise((r) => setTimeout(r, 30)) // let the "Reading" message show
-      const p = parseWorkbook(buf)
-      if (!p.txns.length) throw new Error(`No entries found in this file, so nothing was changed. Choose the Finances workbook with the Mutual Funds and Stocks sheets.${p.warnings.length > 1 ? ` Details: ${p.warnings.slice(1, 4).join('; ')}.` : ''}`)
-      setPlan(p)
+      const wb = openWorkbook(buf)
+      const w = parseWealth(wb, db.assets, db.holders, d.today)
+      const p = parseWorkbook(wb)
+      if (!p.txns.length && !w.found)
+        throw new Error(`No entries found in this file, so nothing was changed. Choose your Finances workbook, or a file downloaded from this page.${p.warnings.length > 1 ? ` Details: ${p.warnings.slice(1, 4).join('; ')}.` : ''}`)
+      setInvest(p.txns.length > 0)
+      setPlan(p.txns.length ? p : { ...EMPTY, warnings: hasInvestments(wb) ? p.warnings.filter((x) => /skipped|No AMFI/.test(x)) : [] })
+      setWealth(w)
+    } catch (e) {
+      setErr(errText(e))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const get = async (what: 'all' | 'blank') => {
+    setErr(null)
+    setBusy('Making the Excel file…')
+    try {
+      const buf = await exportBook(what)
+      download(new Blob([buf], { type: XLSX_TYPE }), what === 'all' ? `Parivar-Wealth-tracker-${d.today}.xlsx` : 'Parivar-Wealth-fill-in.xlsx')
     } catch (e) {
       setErr(errText(e))
     } finally {
@@ -103,7 +131,10 @@ export default function Import() {
   const pickSips = diff ? diff.sips.filter((s) => !(sipOff[s.id] ?? !s.key.startsWith('MF:'))) : []
   const fixes = diff && fix ? diff.update : []
   const removals = diff ? [...(dropDup ? diff.duplicates : []), ...(dropMissing ? diff.missing : [])] : []
-  const nothing = !adds.length && !pickSips.length && !fixes.length && !removals.length
+  const wAdd = wealth?.add ?? []
+  const wUpd = wealth?.update ?? []
+  const people = [...new Map([...adds.map((t) => t.src.holder), ...[...wAdd, ...wUpd].map((x) => x.member).filter((m): m is string => !!m)].map((n) => [lc(n), n])).values()].filter((n) => !db.holders.some((h) => lc(h.name) === lc(n)))
+  const nothing = !wAdd.length && !wUpd.length && !adds.length && !pickSips.length && !fixes.length && !removals.length
 
   const apply = async () => {
     if (!plan || !diff || running.current) return
@@ -114,12 +145,11 @@ export default function Import() {
     const step = (m: string) => setBusy((stage = m))
     try {
       step('Family members…')
-      const people = new Set([...adds.map((t) => t.src.holder), ...pickSips.map((s) => plan.holders.find((h) => lc(h) === s.holder)!)])
       const hid = new Map<string, string>()
       const count = (id: string) => db.txns.filter((t) => t.holder_id === id).length
       // if a name exists twice, use the one that holds the entries
       for (const h of [...db.holders].sort((a, b) => count(a.id) - count(b.id))) hid.set(lc(h.name), h.id)
-      const newH = [...new Map([...people].map((n) => [lc(n), n])).values()].filter((n) => !hid.has(lc(n)))
+      const newH = people
       if (newH.length) {
         const rows = await store.insert<Holder>('holders', newH.map((n) => ({ name: n, relation: REL[lc(n)] ?? null, other_income: 0, sort: ORDER.includes(lc(n)) ? ORDER.indexOf(lc(n)) : 9 })))
         rows.forEach((r) => hid.set(lc(r.name), r.id))
@@ -145,12 +175,22 @@ export default function Import() {
         step(`Removing ${removals.length} entries…`)
         await store.removeMany('txns', removals.map((t) => t.id))
       }
+      const who = (m: string | null) => (m ? hid.get(lc(m))! : null)
+      if (wAdd.length) {
+        step(`${wAdd.length} wealth items…`)
+        await store.insert<Asset>('assets', wAdd.map((x) => ({ ...x.row, holder_id: who(x.member), updated_at: new Date().toISOString() })))
+      }
+      for (const [i, u] of wUpd.entries()) {
+        step(`Updating wealth ${i + 1} of ${wUpd.length}…`)
+        await store.update('assets', u.asset.id, { ...u.patch, ...(u.member !== undefined ? { holder_id: who(u.member) } : {}), updated_at: new Date().toISOString() })
+      }
       step('SIPs…')
       if (pickSips.length)
         await store.insert('sips', pickSips.map((s) => ({ holder_id: hid.get(s.holder)!, instrument_id: iid.get(s.key)!, amount: s.amount, day: s.day, start_date: s.last, active: true, last_run_date: s.last })))
-      const result = { added: adds.length, fixed: fixes.length, removed: removals.length, sips: pickSips.length }
+      const result = { added: adds.length, fixed: fixes.length, removed: removals.length, sips: pickSips.length, wealth: wAdd.length + wUpd.length }
       await reload()
       setPlan(null)
+      setWealth(null)
       setDone(result)
       window.scrollTo(0, 0)
     } catch (e) {
@@ -167,11 +207,12 @@ export default function Import() {
   const holder = (h: string) => plan?.holders.find((x) => lc(x) === h) ?? db.holders.find((x) => lc(x.name) === h)?.name ?? h
 
   return (
-    <Page title="Update from Excel" back>
+    <Page title="Excel" back>
       {done && (
         <Card title="Tracker updated">
           <p className="text-sm">
-            {done.added} new {done.added === 1 ? 'entry' : 'entries'} added
+            {done.added} new investment {done.added === 1 ? 'entry' : 'entries'} added
+            {done.wealth ? `, ${done.wealth} wealth ${done.wealth === 1 ? 'item' : 'items'} saved` : ''}
             {done.fixed ? `, ${done.fixed} corrected` : ''}
             {done.removed ? `, ${done.removed} removed` : ''}
             {done.sips ? `, ${done.sips} ${done.sips === 1 ? 'SIP' : 'SIPs'} started` : ''}.
@@ -188,9 +229,18 @@ export default function Import() {
           )}
         </Card>
       )}
-      <Card>
+      <Card title="Download">
         <p className="mb-3 text-sm text-slate-600">
-          Choose your <b>Finances</b> workbook. Upload it as often as you like: the app compares it with what is already here and adds only the new entries. You see the changes before anything is saved.
+          <b className="font-medium">Everything in Excel</b> has all investments plus a sheet for each kind of wealth: FDs, gold, property, loans and the rest. You can edit that same file and upload it below.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Btn disabled={!!busy} onClick={() => get('all')}>Export everything</Btn>
+          <Btn variant="ghost" disabled={!!busy} onClick={() => get('blank')}>Blank wealth sheet to fill</Btn>
+        </div>
+      </Card>
+      <Card title="Upload">
+        <p className="mb-3 text-sm text-slate-600">
+          Your Finances workbook, the exported file, or the filled wealth sheet. Only new and changed rows are saved, and you see them first. Nothing already in the app is erased by a blank cell or a missing row.
         </p>
         <FilePick accept=".xlsx,.xls,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" onFile={onFile} disabled={!!busy} label={plan ? 'Choose another file' : 'Choose Excel file'} name={fileName} />
         {busy && !plan && <p className="mt-3 text-sm text-slate-600">{busy}</p>}
@@ -199,7 +249,13 @@ export default function Import() {
 
       {plan && diff && (
         <>
-          <Card title="What will change">
+          {people.length > 0 && (
+            <Note>
+              <b>New family {people.length === 1 ? 'member' : 'members'}: {people.join(', ')}.</b> If this is a spelling mistake, correct the name in the sheet and upload again.
+            </Note>
+          )}
+          {wealth?.found && <WealthCard w={wealth} />}
+          {invest && <Card title="Investments: what will change">
             <div className="grid grid-cols-3 gap-3 text-center">
               {[
                 [adds.length, 'new'],
@@ -221,7 +277,7 @@ export default function Import() {
                 <input type="checkbox" checked={withSold} onChange={(e) => setWithSold(e.target.checked)} /> Include sold history (for past years' profit)
               </label>
             )}
-          </Card>
+          </Card>}
 
           {diff.update.length > 0 && (
             <Card title={`${diff.update.length} entries differ slightly from the sheet`}>
@@ -273,6 +329,7 @@ export default function Import() {
             </Card>
           )}
 
+          {wealth && wealth.problems.length > 0 && <Problems list={wealth.problems} />}
           {plan.warnings.length > 0 && (
             <Note>
               <b>{plan.warnings.length} things to check in the sheet</b>
@@ -288,11 +345,61 @@ export default function Import() {
             <Note tone="green">The app already matches this sheet. Nothing to update.</Note>
           ) : (
             <Btn className="w-full" disabled={!!busy} onClick={apply}>
-              {busy ?? `Update tracker${adds.length ? ` (${adds.length} new)` : ''}`}
+              {busy ?? `Update tracker${adds.length + wAdd.length + wUpd.length ? ` (${adds.length + wAdd.length} new${wUpd.length ? `, ${wUpd.length} changed` : ''})` : ''}`}
             </Btn>
           )}
         </>
       )}
     </Page>
+  )
+}
+
+function Problems({ list }: { list: string[] }) {
+  return (
+    <Note>
+      <b>{list.length} {list.length === 1 ? 'thing' : 'things'} to check in the wealth sheets</b>
+      <ul className="mt-1 max-h-48 list-disc space-y-0.5 overflow-auto pl-5">
+        {list.map((w, i) => (
+          <li key={i}>{w}</li>
+        ))}
+      </ul>
+    </Note>
+  )
+}
+
+function WealthCard({ w }: { w: WealthPlan }) {
+  return (
+    <Card title="Wealth: what will change">
+      <div className="grid grid-cols-3 gap-3 text-center">
+        {[
+          [w.add.length, 'new'],
+          [w.update.length, 'changed'],
+          [w.same, 'already here'],
+        ].map(([n, l]) => (
+          <div key={l} className="rounded-md bg-slate-50 py-2.5">
+            <div className="num text-xl font-semibold">{n}</div>
+            <div className="text-xs text-slate-600">{l}</div>
+          </div>
+        ))}
+      </div>
+      <div className="mt-2 max-h-96 divide-y divide-slate-100 overflow-auto text-sm">
+        {w.add.map((x, i) => (
+          <div key={'a' + i} className="py-2">
+            <div className="font-medium">{x.row.name}</div>
+            <div className="text-xs text-slate-500">New in {x.sheet}, {x.member ?? 'Family / joint'}</div>
+          </div>
+        ))}
+        {w.update.map((x) => (
+          <div key={x.asset.id} className="py-2">
+            <div className="font-medium">{x.asset.name}</div>
+            <ul className="text-xs text-slate-600">
+              {x.changes.map((c, i) => (
+                <li key={i}>{c}</li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </Card>
   )
 }

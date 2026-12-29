@@ -138,7 +138,7 @@ function Welcome({ onDemo }: { onDemo: () => void }) {
 
 function LiveBoot({ url, anon }: { url: string; anon: string }) {
   const sb = useMemo(() => makeClient(url, anon), [url, anon])
-  const store = useMemo(() => new LiveStore(sb), [sb])
+  const store = useMemo(() => new LiveStore(sb, { url, key: anon }), [sb, url, anon])
   const [session, setSession] = useState<Session | null | undefined>(undefined)
   const [me, setMe] = useState<AppUser | null>(null)
   const [err, setErr] = useState<string | null>(null)

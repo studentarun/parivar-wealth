@@ -99,7 +99,7 @@ export default function Home() {
         {(
           [
             ['/plan', I.plus, 'Invest new money', 'Get a tax-smart split', true],
-            ['/more/import', I.upload, 'Update from Excel', 'Adds only new entries', can('settings')],
+            ['/more/import', I.upload, 'Excel', 'Export or update', can('settings')],
             ['/fire', I.target, 'FIRE plan', 'When can you retire?', true],
             ['/more/backup', I.backup, 'Backup', 'Save or restore a file', me.role === 'admin'],
           ] as const

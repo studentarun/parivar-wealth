@@ -1,6 +1,7 @@
 // One-file backup of everything the family has entered, and restore from that file.
 // Works the same for the live database and for demo mode, because it only uses the Store interface.
-import { dataUrlToBlob } from '../app/photo'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
+import { dataUrlToBlob, fileInfo, mimeOf } from '../app/photo'
 import { reconcile, type BookTxn, type SheetTxn } from '../core/reconcile'
 import type { Asset } from '../core/assets'
 import { priceKey, type AppUser, type DBState, type Holder, type Instrument, type PricePoint, type Sip, type Txn } from '../core/types'
@@ -18,12 +19,12 @@ export interface BackupFile {
   prices: [key: string, date: string, price: number][]
   settings: Record<string, unknown>
   users: Pick<AppUser, 'email' | 'display_name' | 'role' | 'perms'>[]
-  /** storage path → data: URL */
+  /** older .json backups: storage path → data: URL. Newer ones keep files next to the data in the zip. */
   photos: Record<string, string>
 }
 
 /** Bookkeeping of the nightly job: rebuilt by itself, so never restored. */
-const SKIP_SETTINGS = ['nightly_status', 'backfill', 'last_backup']
+const SKIP_SETTINGS = ['nightly_status', 'backfill', 'last_backup', 'drive_backup']
 
 const COLS: Record<Table, string[]> = {
   holders: ['id', 'name', 'relation', 'other_income', 'clubbed_with', 'sort', 'created_at', 'email', 'regime', 'age_group', 'income', 'income_override'],
@@ -34,23 +35,31 @@ const COLS: Record<Table, string[]> = {
 }
 const pick = <T extends object>(t: Table, r: T) => Object.fromEntries(COLS[t].filter((c) => (r as Record<string, unknown>)[c] !== undefined).map((c) => [c, (r as Record<string, unknown>)[c]])) as T
 
-export async function makeBackup(store: Store, withPhotos: boolean, step: (m: string) => void = () => {}): Promise<{ file: BackupFile; missedPhotos: number }> {
+export interface Bundle {
+  data: BackupFile
+  /** storage path → the photo or file */
+  files: Map<string, Blob>
+  /** names of files that could not be read */
+  missed: string[]
+}
+
+export async function makeBackup(store: Store, withFiles: boolean, step: (m: string) => void = () => {}): Promise<Bundle> {
   step('Reading entries…')
   const [db, prices, settings, users] = await Promise.all([store.loadAll(), store.allPrices(), store.allSettings(), store.listUsers()])
-  const photos: Record<string, string> = {}
-  let missedPhotos = 0
-  if (withPhotos) {
-    const paths = db.assets.flatMap((a) => a.photos ?? []).filter((p) => !p.startsWith('data:'))
+  const files = new Map<string, Blob>()
+  const missed: string[] = []
+  if (withFiles) {
+    const paths = [...new Set(db.assets.flatMap((a) => a.photos ?? []))].filter((p) => !p.startsWith('data:'))
     for (let i = 0; i < paths.length; i++) {
-      step(`Photo ${i + 1} of ${paths.length}…`)
+      step(`File ${i + 1} of ${paths.length}…`)
       try {
-        photos[paths[i]] = await store.photoData(paths[i])
+        files.set(paths[i], await store.fileBlob(paths[i]).catch(() => store.fileBlob(paths[i]))) // one retry on a weak connection
       } catch {
-        missedPhotos++
+        missed.push(fileInfo(paths[i]).name)
       }
     }
   }
-  const file: BackupFile = {
+  const data: BackupFile = {
     app: 'parivar-wealth',
     format: 1,
     created_at: new Date().toISOString(),
@@ -62,14 +71,90 @@ export async function makeBackup(store: Store, withPhotos: boolean, step: (m: st
     prices: prices.map((p) => [p.key, p.date, p.price]),
     settings: Object.fromEntries(Object.entries(settings).filter(([k]) => !SKIP_SETTINGS.includes(k))),
     users: users.map((u) => ({ email: u.email, display_name: u.display_name, role: u.role, perms: u.perms })),
-    photos,
+    photos: {},
   }
-  return { file, missedPhotos }
+  return { data, files, missed }
 }
 
 export const backupName = (at = new Date()) => {
   const p = (n: number) => String(n).padStart(2, '0')
-  return `parivar-wealth-backup-${at.getFullYear()}-${p(at.getMonth() + 1)}-${p(at.getDate())}-${p(at.getHours())}${p(at.getMinutes())}.json`
+  return `parivar-wealth-backup-${at.getFullYear()}-${p(at.getMonth() + 1)}-${p(at.getDate())}-${p(at.getHours())}${p(at.getMinutes())}.zip`
+}
+
+/** 2026-12/uuid-bill.pdf → 2026-12__uuid-bill.pdf (the automatic Google Drive backup uses the same names) */
+export const flatName = (path: string) => path.replaceAll('/', '__')
+
+/** One zip: the data, every photo and file, and the Excel workbook. */
+export async function zipBackup(b: Bundle, excel?: ArrayBuffer | null): Promise<Blob> {
+  const z: Record<string, [Uint8Array, { level: 0 | 6 }]> = { 'data.json': [strToU8(JSON.stringify(b.data)), { level: 6 }] }
+  if (excel) z['Parivar-Wealth-tracker.xlsx'] = [new Uint8Array(excel), { level: 0 }]
+  for (const [path, blob] of b.files) z[`files/${flatName(path)}`] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }]
+  return new Blob([zipSync(z) as BlobPart], { type: 'application/zip' })
+}
+
+export interface OpenedBackup {
+  data: BackupFile
+  file: (path: string) => Blob | null
+  /** files listed in the data, and how many of them are here */
+  listed: number
+  present: number
+}
+
+/**
+ * Open what the person picked: a backup .zip, an older .json, or the zip(s) Google Drive makes of the
+ * automatic-backup folder (many daily files: the newest good one is used).
+ */
+export async function openBackup(picked: File[]): Promise<OpenedBackup> {
+  const jsons: { name: string; text: () => string }[] = []
+  const blobs = new Map<string, Uint8Array | File>()
+  const base = (n: string) => n.split('/').pop() ?? n
+  for (const f of picked) {
+    if (/\.(xlsx?|xlsm)$/i.test(f.name)) throw new Error('That is an Excel file. Use More, then Excel.')
+    if (/\.gpg$/i.test(f.name)) throw new Error('That is the encrypted GitHub backup, which is restored on a computer. Choose a parivar-wealth-backup file.')
+    if (/\.json$/i.test(f.name)) {
+      const t = await f.text()
+      jsons.push({ name: f.name, text: () => t })
+      continue
+    }
+    const u = new Uint8Array(await f.arrayBuffer())
+    if (u[0] === 0x50 && u[1] === 0x4b && !/__/.test(f.name)) {
+      let all: Record<string, Uint8Array>
+      try {
+        all = unzipSync(u)
+      } catch {
+        throw new Error('This zip is damaged or incomplete. Download it again and retry.')
+      }
+      for (const [n, v] of Object.entries(all)) {
+        if (n.endsWith('/')) continue
+        if (/\.json$/i.test(n) && !/__/.test(base(n))) jsons.push({ name: base(n), text: () => strFromU8(v) })
+        else blobs.set(base(n), v)
+      }
+    } else if (u[0] === 0x7b) jsons.push({ name: f.name, text: () => strFromU8(u) }) // a .json saved without its ending
+    else blobs.set(f.name, f)
+  }
+  if (!jsons.length) throw new Error('No backup found in this file. Choose the .zip made on this page, or the zip of the Google Drive backup folder.')
+  const when = (n: string) => n.match(/\d{4}-\d{2}-\d{2}(-\d{4})?/)?.[0] ?? '9999'
+  jsons.sort((a, b) => when(b.name).localeCompare(when(a.name)))
+  let data: BackupFile | null = null
+  let first: unknown
+  for (const j of jsons) {
+    try {
+      data = parseBackup(j.text())
+      break
+    } catch (e) {
+      first ??= e
+    }
+  }
+  if (!data) throw first
+  const d = data
+  const file = (path: string): Blob | null => {
+    const old = path.startsWith('data:') ? path : d.photos[path]
+    if (old) return dataUrlToBlob(old)
+    const x = blobs.get(flatName(path))
+    return x ? new Blob([x as BlobPart], { type: mimeOf(path) }) : null
+  }
+  const listed = [...new Set(d.assets.flatMap((a) => a.photos ?? []))]
+  return { data: d, file, listed: listed.length, present: listed.filter((p) => p.startsWith('data:') || d.photos[p] || blobs.has(flatName(p))).length }
 }
 
 /** Read and fully check a backup file. Throws a readable error; nothing is changed in the app. */
@@ -211,7 +296,7 @@ export function planRestore(b: BackupFile, db: DBState, settings: Record<string,
   }
 }
 
-export async function applyRestore(store: Store, b: BackupFile, p: RestorePlan, me: AppUser, step: (m: string) => void = () => {}): Promise<{ warnings: string[] }> {
+export async function applyRestore(store: Store, b: BackupFile, file: OpenedBackup['file'], p: RestorePlan, me: AppUser, step: (m: string) => void = () => {}): Promise<{ warnings: string[] }> {
   const warnings: string[] = []
   const ignore = p.mode === 'merge'
   step('Family members…')
@@ -227,14 +312,14 @@ export async function applyRestore(store: Store, b: BackupFile, p: RestorePlan, 
   const todo = [...new Set(p.assets.flatMap((a) => a.photos ?? []))]
   let lost = 0
   for (let i = 0; i < todo.length; i++) {
-    const data = todo[i].startsWith('data:') ? todo[i] : b.photos[todo[i]]
-    if (!data) continue // backup made without photos: the link stays, in case the photo is still in storage
-    step(`Photo ${i + 1} of ${todo.length}…`)
+    const blob = file(todo[i])
+    if (!blob) continue // not in the backup: the link stays, in case the file is still in storage
+    step(`File ${i + 1} of ${todo.length}…`)
     try {
-      map.set(todo[i], await store.putPhoto(todo[i], dataUrlToBlob(data)))
+      map.set(todo[i], await store.putPhoto(todo[i], blob))
     } catch (e) {
       lost++
-      if (lost === 1) warnings.push(`Some photos could not be restored: ${errText(e)}`)
+      if (lost === 1) warnings.push(`Some files could not be restored: ${errText(e)}`)
     }
   }
   step('Other assets…')

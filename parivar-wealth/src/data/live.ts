@@ -4,7 +4,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { DEFAULT_RULES } from '../core/rules'
 import type { AppUser, DBState, PricePoint, SchemeRow, StockRow, TaxRules } from '../core/types'
 import type { MetalRates } from '../core/assets'
-import { blobToDataUrl } from '../app/photo'
+import { fileInfo } from '../app/photo'
 import type { AuditRow, Store, Table } from './store'
 
 export function makeClient(url: string, key: string) {
@@ -27,8 +27,14 @@ async function all<T = any>(q: () => any): Promise<T[]> {
 export class LiveStore implements Store {
   mode = 'live' as const
   sb: SupabaseClient
-  constructor(sb: SupabaseClient) {
+  private conn: { url: string; key: string }
+  constructor(sb: SupabaseClient, conn = { url: '', key: '' }) {
     this.sb = sb
+    this.conn = conn
+  }
+  /** public address and public key of the database (both are in the web page anyway) */
+  connection() {
+    return { url: this.conn.url.replace(/\/+$/, ''), key: this.conn.key }
   }
 
   async loadAll(): Promise<DBState> {
@@ -145,8 +151,8 @@ export class LiveStore implements Store {
     if (error) throw error
   }
   async uploadPhoto(blob: Blob, name: string) {
-    const path = `${new Date().toISOString().slice(0, 7)}/${crypto.randomUUID()}-${name.replace(/[^\w.-]/g, '_')}`
-    const { error } = await this.sb.storage.from('photos').upload(path, blob, { contentType: blob.type || 'image/jpeg' })
+    const path = `${new Date().toISOString().slice(0, 7)}/${crypto.randomUUID()}-${name.replace(/[^\w.-]/g, '_').slice(-80)}`
+    const { error } = await this.sb.storage.from('photos').upload(path, blob, { contentType: blob.type || 'application/octet-stream' })
     if (error) throw error
     return path
   }
@@ -156,7 +162,8 @@ export class LiveStore implements Store {
     return data.signedUrl
   }
   async removePhoto(path: string) {
-    await this.sb.storage.from('photos').remove([path])
+    const { error } = await this.sb.storage.from('photos').remove([path])
+    if (error) throw error
   }
   async allPrices(): Promise<PricePoint[]> {
     const rows = await all(() => this.sb.from('prices').select('key,date,price').order('key').order('date'))
@@ -179,14 +186,14 @@ export class LiveStore implements Store {
     if (error) throw error
     return Object.fromEntries((data ?? []).map((r: any) => [r.key, r.value]))
   }
-  async photoData(path: string) {
+  async fileBlob(path: string) {
     const { data, error } = await this.sb.storage.from('photos').download(path)
     if (error) throw error
-    return blobToDataUrl(data)
+    return data
   }
   async putPhoto(path: string, blob: Blob) {
-    if (path.startsWith('data:')) return this.uploadPhoto(blob, 'photo.jpg') // from a demo backup
-    const { error } = await this.sb.storage.from('photos').upload(path, blob, { contentType: blob.type || 'image/jpeg' })
+    if (path.startsWith('data:')) return this.uploadPhoto(blob, fileInfo(path).name.replace(/^Photo$/, 'photo.jpg')) // from a demo backup
+    const { error } = await this.sb.storage.from('photos').upload(path, blob, { contentType: blob.type || 'application/octet-stream' })
     if (error && !/exists|duplicate/i.test(error.message)) throw error
     return path
   }

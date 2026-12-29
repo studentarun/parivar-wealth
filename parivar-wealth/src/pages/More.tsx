@@ -8,8 +8,8 @@ export default function More() {
   const { me, can, store } = useApp()
   const groups: [string, [string, string, string, string, boolean][]][] = [
     ['Your data', [
-      ['/more/import', I.upload, 'Update from Excel', 'Upload your tracker; only new entries are added', can('settings')],
-      ['/more/backup', I.backup, 'Backup & restore', 'Save everything to one file, or bring it back', me.role === 'admin'],
+      ['/more/import', I.upload, 'Excel: export & update', 'Download everything, or upload investments and wealth', can('settings')],
+      ['/more/backup', I.backup, 'Backup & restore', 'Entries, photos and files; automatic copy to Google Drive', me.role === 'admin'],
       ['/history', I.history, 'History', 'All entries and profit booked per year', true],
       ['/more/activity', I.list, 'Activity log', 'Who changed what, and when', me.role === 'admin'],
     ]],

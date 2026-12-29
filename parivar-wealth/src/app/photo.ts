@@ -25,6 +25,48 @@ export function parseMapLink(s: string): { lat: number; lng: number } | null {
   return m ? { lat: Number(m[1]), lng: Number(m[2]) } : null
 }
 
+/** Biggest document we accept (the free database plan has 1 GB for everything). */
+export const MAX_FILE = 15 * 1024 * 1024
+
+const EXT: Record<string, string> = {
+  jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', heic: 'image/heic', pdf: 'application/pdf',
+  doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  txt: 'text/plain', csv: 'text/csv', zip: 'application/zip', mp4: 'video/mp4',
+}
+export const mimeOf = (name: string) => EXT[name.split('.').pop()?.toLowerCase() ?? ''] ?? 'application/octet-stream'
+
+/** What to show for a saved file: its own name, and whether it is a picture. */
+export function fileInfo(path: string): { name: string; image: boolean } {
+  if (path.startsWith('data:')) {
+    const n = path.slice(0, 400).match(/;name=([^;,]+)/)
+    return { name: n ? decodeURIComponent(n[1]) : 'Photo', image: /^data:image\/(jpeg|png|webp|gif)/.test(path) }
+  }
+  const name = (path.split('/').pop() ?? path).replace(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-/, '')
+  return { name, image: /\.(jpe?g|png|webp|gif)$/i.test(name) || !/\.\w{2,5}$/.test(name) }
+}
+
+/** Photos are made smaller; every other file is kept exactly as it is. */
+export async function prepareUpload(f: File, demo: boolean): Promise<{ blob: Blob; name: string }> {
+  if (/^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|heic|heif)$/i.test(f.name)) {
+    try {
+      const blob = await compressImage(f, demo ? 900 : 1600, demo ? 0.6 : 0.72)
+      return { blob, name: `${(f.name || 'photo').replace(/\.\w+$/, '')}.jpg` }
+    } catch (e) {
+      if (!/heic|heif/i.test(f.name + f.type)) throw e // iPhone photos this browser can't open are kept as files
+    }
+  }
+  const max = demo ? 1024 * 1024 : MAX_FILE
+  if (!f.size) throw new Error(`"${f.name}" is empty`)
+  if (f.size > max) throw new Error(`"${f.name}" is ${(f.size / 1048576).toFixed(1)} MB. The limit is ${max / 1048576} MB per file`)
+  const type = f.type || mimeOf(f.name)
+  // read it now: a file picked from Drive may not be readable later
+  const buf = await f.arrayBuffer().catch(() => {
+    throw new Error(`"${f.name}" could not be opened. Download it to the phone first, then choose the downloaded copy`)
+  })
+  return { blob: new Blob([buf], { type }), name: f.name }
+}
+
 export function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((res, rej) => {
     const r = new FileReader()

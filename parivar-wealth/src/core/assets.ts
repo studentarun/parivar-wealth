@@ -1,5 +1,6 @@
 // Everything the family owns beyond funds & stocks: FDs, gold, property, EPF/PPF/NPS, loans…
-import { addMonths, daysBetween, fyEnd, fyOf, fyStart } from './dates'
+import { addMonths, daysBetween, fmtDate, fyEnd, fyOf, fyStart } from './dates'
+import { loanInput, runLoan } from './loan'
 
 export type AssetType =
   | 'fd'
@@ -41,6 +42,7 @@ export interface Asset {
   name: string
   details: Record<string, any>
   value_override?: number | null
+  /** photos and other files (storage paths) */
   photos?: string[] | null
   notes?: string | null
   active: boolean
@@ -232,24 +234,23 @@ export function valueAsset(a: Asset, today: string, rates: MetalRates | null): V
       return out({ value, cost })
     }
     case 'loan': {
-      const P = n('principal')
-      const r = n('rate') / 1200
-      const emi = n('emi')
-      const start = d.start_date || today
-      const paid = n('prepaid')
-      let bal = P
-      const months = Math.max(0, Math.floor(daysBetween(start, today) / 30.44))
-      for (let i = 0; i < months && bal > 0; i++) bal = bal * (1 + r) - emi
-      bal = Math.max(0, (n('outstanding') || bal) - (n('outstanding') ? 0 : paid))
-      let m = 0
-      let b = bal
-      while (b > 0 && m < 600 && emi > b * r) (b = b * (1 + r) - emi), m++
-      lines.push(n('outstanding') ? `Outstanding ₹${fmt(bal)} (entered)` : `₹${fmt(P)} at ${n('rate')}%, EMI ₹${fmt(emi)} since ${start}${paid ? `, prepaid ₹${fmt(paid)}` : ''}`)
-      if (emi && m) lines.push(`≈ ${Math.floor(m / 12)} yrs ${m % 12} months of EMIs left`)
-      return out({
-        value: -bal,
+      const l = loanInput(d, { override: a.value_override, updated: a.updated_at }, today)
+      const r = runLoan(l, today)
+      if (l.known) lines.push(`Balance was ₹${fmt(l.known.amount)} on ${fmtDate(l.known.date)}; EMIs after that date are taken off`)
+      else lines.push(`₹${fmt(l.principal)} at ${l.rate}% to start with, first EMI ${fmtDate(l.start)}`)
+      if (r.emi) lines.push(`Now ${r.rate}% with EMI ₹${fmt(r.emi)}${r.prepaid ? `, prepaid ₹${fmt(r.prepaid)} so far` : ''}`)
+      if (r.balance > 0) {
+        if (!r.emi) alerts.push({ level: 'info', text: 'Enter the EMI, so the balance goes down every month' })
+        else if (!r.end) alerts.push({ level: 'warn', text: 'The EMI does not cover the interest, so this loan never closes. Check the EMI and rate' })
+        else lines.push(`${Math.floor(r.monthsLeft / 12)} yrs ${r.monthsLeft % 12} months of EMIs left, closes ${fmtDate(r.end)}`)
+      } else if (r.end) lines.push(`Paid off on ${fmtDate(r.end)}`)
+      return {
+        value: r.balance ? -r.balance * share : 0,
+        lines,
+        alerts,
+        share,
         taxNote: d.kind === 'home' ? 'Home loan interest deduction (Sec 24b, up to ₹2L) is only in the old regime for a self-occupied house.' : undefined,
-      })
+      }
     }
     default:
       lines.push('Value you entered')

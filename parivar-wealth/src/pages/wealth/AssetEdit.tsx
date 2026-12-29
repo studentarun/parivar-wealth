@@ -18,8 +18,15 @@ export default function AssetEdit() {
   const [type, setType] = useState<AssetType | null>(existing?.type ?? (sp.get('type') as AssetType | null))
   const [name, setName] = useState(existing?.name ?? '')
   const [holder, setHolder] = useState<string>(existing?.holder_id ?? visibleHolders[0]?.id ?? '')
-  const [details, setDetails] = useState<Record<string, any>>(existing?.details ?? {})
-  const [override, setOverride] = useState(existing?.value_override != null ? String(existing.value_override) : '')
+  const [details, setDetails] = useState<Record<string, any>>(() => {
+    const x = { ...existing?.details }
+    if (existing?.type !== 'loan') return x
+    // a balance typed before the app asked for its date: it was true when it was last saved
+    if (existing.value_override != null && !x.outstanding) x.outstanding = Math.abs(existing.value_override)
+    if (x.outstanding && !x.outstanding_date) x.outstanding_date = existing.updated_at?.slice(0, 10) ?? d.today
+    return x
+  })
+  const [override, setOverride] = useState(existing?.value_override != null && existing.type !== 'loan' ? String(existing.value_override) : '')
   const [notes, setNotes] = useState(existing?.notes ?? '')
   const [maps, setMaps] = useState('')
   const [busy, setBusy] = useState(false)
@@ -59,7 +66,9 @@ export default function AssetEdit() {
   const meta = ASSET_TYPES.find((t) => t.v === type)!
   const draft: Asset = { id: 'draft', holder_id: holder || null, type, name, details: withDefaults, value_override: override === '' ? null : Number(override), active: true }
   const v = valueAsset(draft, d.today, db.metal)
-  const set = (k: string, val: string | number | null) => setDetails({ ...withDefaults, [k]: val })
+  const set = (k: string, val: string | number | null) =>
+    // a new bank balance is as of today, unless another date is chosen
+    setDetails({ ...withDefaults, [k]: val, ...(k === 'outstanding' ? { outstanding_date: val ? d.today : null } : {}) })
 
   const useMyLocation = () =>
     navigator.geolocation?.getCurrentPosition(
@@ -160,9 +169,11 @@ export default function AssetEdit() {
         <details className="mt-4 text-sm">
           <summary className="cursor-pointer text-slate-600">More: notes, manual value</summary>
           <div className="mt-2 grid gap-3 sm:grid-cols-2">
-            <Field label="I know the value — use this instead (₹)" hint={type === 'loan' ? 'Enter as a positive number' : 'Leave empty to let the app calculate'}>
-              <NumText value={override} onChange={setOverride} />
-            </Field>
+            {type !== 'loan' && (
+              <Field label="I know the value, use this instead (₹)" hint="Leave empty to let the app calculate">
+                <NumText value={override} onChange={setOverride} />
+              </Field>
+            )}
             <Field label="Notes">
               <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Locker no., documents kept where, khasra no.…" />
             </Field>
@@ -170,8 +181,8 @@ export default function AssetEdit() {
         </details>
       </Card>
 
-      <Card title="Worth today (estimate)">
-        <div className={`num text-2xl font-semibold ${v.value < 0 ? 'text-rose-700' : ''}`}>{inr(type === 'loan' && override ? -Number(override) : v.value)}</div>
+      <Card title={type === 'loan' ? 'Still owed today' : 'Worth today (estimate)'}>
+        <div className={`num text-2xl font-semibold ${v.value < 0 ? 'text-rose-700' : ''}`}>{inr(v.value)}</div>
         <ul className="mt-1 space-y-0.5 text-xs text-slate-600">
           {v.lines.map((l) => (
             <li key={l}>{l}</li>
@@ -189,7 +200,7 @@ export default function AssetEdit() {
           </div>
         ))}
         <Btn className="mt-4 w-full" disabled={busy} onClick={save}>
-          {busy ? 'Saving…' : existing ? 'Save changes' : 'Save — then add photos'}
+          {busy ? 'Saving…' : existing ? 'Save changes' : type === 'loan' ? 'Save, then add changes and files' : 'Save, then add photos or files'}
         </Btn>
       </Card>
     </Page>

@@ -53,7 +53,7 @@ const col = (head: string[], ...names: string[]) => {
   return -1
 }
 
-export function parseWorkbook(buf: ArrayBuffer): ImportPlan {
+export function openWorkbook(buf: ArrayBuffer): XLSX.WorkBook {
   let wb: XLSX.WorkBook
   try {
     wb = XLSX.read(buf, { type: 'array', cellDates: false })
@@ -63,6 +63,13 @@ export function parseWorkbook(buf: ArrayBuffer): ImportPlan {
   }
   // A sheet formatted to the very last row would make a phone run out of memory: trim to real cells.
   for (const n of wb.SheetNames) trimRange(wb.Sheets[n])
+  return wb
+}
+
+export const hasInvestments = (wb: XLSX.WorkBook) => wb.SheetNames.some((n) => ['mutualfunds', 'stocks', 'soldfundsstocks'].includes(n.toLowerCase().replace(/\s/g, '')))
+
+export function parseWorkbook(src: ArrayBuffer | XLSX.WorkBook): ImportPlan {
+  const wb = 'SheetNames' in src ? src : openWorkbook(src)
   const warnings: string[] = []
   const holders = new Set<string>()
   const insts = new Map<string, Omit<Instrument, 'id'>>()
@@ -192,6 +199,7 @@ export function parseWorkbook(buf: ArrayBuffer): ImportPlan {
       col(h, 'inv amt'),
       col(h, 'current price'),
     ]
+    const cPd = col(h, 'price date')
     need('Stocks', { 'In Month': cD, 'Maa/Papa/Self': cH, 'No of Shares': cU })
     st.rows.forEach((r, ix) => {
       const row = st.first + ix
@@ -214,7 +222,7 @@ export function parseWorkbook(buf: ArrayBuffer): ImportPlan {
       if (units < 0) txns.push({ holder, instKey: k, date, type: 'SELL', units: -units, price: c.price, amount: -units * c.price, status: 'done', source: 'import', note: 'redemption' })
       else txns.push({ holder, instKey: k, date, type: 'BUY', units, price: c.price, amount: Math.abs(c.amount), status: 'done', source: 'import' })
       const cur = num(r[cCur])
-      if (cur > 0) prices.push({ key: `NSE:${sym}`, date: asOf, price: cur })
+      if (cur > 0) prices.push({ key: `NSE:${sym}`, date: (cPd >= 0 && toISODate(r[cPd])) || asOf, price: cur })
     })
   }
 

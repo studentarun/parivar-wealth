@@ -1,6 +1,6 @@
 // Demo store: keeps everything in this browser only (localStorage). Used to try the app
 // with your Excel before the free cloud database is set up.
-import { blobToDataUrl } from '../app/photo'
+import { blobToDataUrl, dataUrlToBlob, fileInfo } from '../app/photo'
 import { DEFAULT_RULES } from '../core/rules'
 import type { AppUser, DBState, PricePoint, SchemeRow, StockRow, TaxRules } from '../core/types'
 import type { MetalRates } from '../core/assets'
@@ -155,12 +155,12 @@ export class DemoStore implements Store {
     this.log('UPDATE', 'holders', { merged: from, into: to })
     this.save()
   }
-  async uploadPhoto(blob: Blob) {
-    // demo: keep the (already compressed) photo inline in this browser
-    return blobToDataUrl(blob)
+  async uploadPhoto(blob: Blob, name = 'photo.jpg'): Promise<string> {
+    const u = await blobToDataUrl(blob)
+    return u.replace(/^data:([^;,]*)/, (_m, t) => `data:${t || 'application/octet-stream'};name=${encodeURIComponent(name)}`)
   }
   async photoUrl(path: string) {
-    return path
+    return URL.createObjectURL(dataUrlToBlob(path))
   }
   async removePhoto() {}
   async allPrices() {
@@ -182,11 +182,11 @@ export class DemoStore implements Store {
   async allSettings() {
     return { ...this.d.settings }
   }
-  async photoData(path: string) {
-    return path
+  async fileBlob(path: string) {
+    return dataUrlToBlob(path)
   }
-  async putPhoto(_path: string, blob: Blob) {
-    return this.uploadPhoto(blob)
+  async putPhoto(path: string, blob: Blob) {
+    return path.startsWith('data:') ? path : this.uploadPhoto(blob, fileInfo(path).name)
   }
   async reset() {
     this.d = empty()

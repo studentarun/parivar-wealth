@@ -1,22 +1,15 @@
 import { useEffect, useState } from 'react'
 import { useApp } from '../../app/state'
+import { download } from '../../app/download'
 import { Btn, Card, FilePick, Note, Page } from '../../app/ui'
 import { daysBetween, todayIST } from '../../core/dates'
-import { applyRestore, backupName, makeBackup, parseBackup, planRestore, type BackupFile, type RestoreMode } from '../../data/backup'
+import { applyRestore, backupName, makeBackup, openBackup, planRestore, zipBackup, type OpenedBackup, type RestoreMode } from '../../data/backup'
+import { DriveBackup } from './DriveBackup'
+import { useExport } from './useExport'
 import { errText } from '../../data/store'
 
 const when = (iso: string) => new Date(iso).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
 
-function download(f: File) {
-  const url = URL.createObjectURL(f)
-  const a = document.createElement('a')
-  a.href = url
-  a.download = f.name
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 60000)
-}
 const canShare = (f: File) => {
   try {
     return !!navigator.canShare?.({ files: [f] })
@@ -27,13 +20,15 @@ const canShare = (f: File) => {
 
 export default function Backup() {
   const { db, store, me, reload, toast } = useApp()
+  const exportBook = useExport()
   const [photos, setPhotos] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
   const [last, setLast] = useState<string | null>(null)
   const [made, setMade] = useState<File | null>(null)
   const [err, setErr] = useState<string | null>(null)
-  const [file, setFile] = useState<{ name: string; b: BackupFile; settings: Record<string, unknown> } | null>(null)
+  const [file, setFile] = useState<{ name: string; o: OpenedBackup; settings: Record<string, unknown> } | null>(null)
   const [mode, setMode] = useState<RestoreMode>('merge')
+  const [count, setCount] = useState(0)
   const [result, setResult] = useState<string[] | null>(null)
   const nPhotos = db.assets.reduce((s, a) => s + (a.photos?.length ?? 0), 0)
 
@@ -44,17 +39,21 @@ export default function Backup() {
   if (me.role !== 'admin') return <Page title="Backup & restore" back>Only the admin can take or restore a backup.</Page>
 
   const build = async (withPhotos: boolean) => {
-    const { file: b, missedPhotos } = await makeBackup(store, withPhotos, setBusy)
-    return { f: new File([JSON.stringify(b)], backupName(), { type: 'application/json' }), missedPhotos }
+    const b = await makeBackup(store, withPhotos, setBusy)
+    setBusy('Making the file…')
+    const excel = await exportBook('all').catch(() => null) // a readable copy; the backup is complete without it
+    const zip = await zipBackup(b, excel)
+    return { f: new File([zip], backupName(), { type: 'application/zip' }), missed: b.missed, files: b.files.size }
   }
   const backup = async () => {
     setErr(null)
     setMade(null)
     try {
-      const { f, missedPhotos } = await build(photos)
-      download(f)
+      const { f, missed, files } = await build(photos)
+      download(f, f.name)
+      setCount(files)
       setMade(f)
-      if (missedPhotos) setErr(`${missedPhotos} photos could not be read and are not in this backup. Everything else is.`)
+      if (missed.length) setErr(`${missed.length} files could not be read and are not in this backup: ${missed.slice(0, 4).join(', ')}. Everything else is.`)
       const at = new Date().toISOString()
       setLast(at)
       await store.saveSetting('last_backup', { at }).catch(() => {})
@@ -70,30 +69,29 @@ export default function Backup() {
     setResult(null)
     setBusy('Checking the file…')
     try {
-      if (/\.(xlsx?|xlsm)$/i.test(f.name)) throw new Error('That is an Excel file. Use More, then Update from Excel.')
-      if (/\.gpg$/i.test(f.name)) throw new Error('That is the encrypted GitHub backup, which is restored on a computer. Choose a parivar-wealth-backup file made on this page.')
-      setFile({ name: f.name, b: parseBackup(await f.text()), settings: await store.allSettings() })
+      setFile({ name: f.name, o: await openBackup([f]), settings: await store.allSettings() })
     } catch (e) {
       setErr(errText(e))
     } finally {
       setBusy(null)
     }
   }
-  const plan = file ? planRestore(file.b, db, file.settings, mode) : null
+  const plan = file ? planRestore(file.o.data, db, file.settings, mode) : null
   const nNew = plan ? plan.txns.length + plan.sips.length + plan.assets.length + plan.holders.length + plan.instruments.length : 0
   const nGone = plan ? plan.remove.txns.length + plan.remove.sips.length + plan.remove.assets.length : 0
 
   const restore = async () => {
     if (!file || !plan) return
     const hasData = db.txns.length + db.assets.length > 0
-    if (mode === 'replace' && !confirm(`Make the app exactly like the backup of ${when(file.b.created_at)}?${nGone ? `\n\n${nGone} items added after that backup will be removed.` : ''}${hasData ? '\n\nA safety backup of the present data is downloaded first.' : ''}`)) return
+    if (mode === 'replace' && !confirm(`Make the app exactly like the backup of ${when(file.o.data.created_at)}?${nGone ? `\n\n${nGone} items added after that backup will be removed.` : ''}${hasData ? '\n\nA safety backup of the present data is downloaded first.' : ''}`)) return
     setErr(null)
     try {
       if (mode === 'replace' && hasData) {
         setBusy('Safety backup…')
-        download((await build(false)).f)
+        const { f } = await build(false)
+        download(f, f.name)
       }
-      const { warnings } = await applyRestore(store, file.b, plan, me, setBusy)
+      const { warnings } = await applyRestore(store, file.o.data, file.o.file, plan, me, setBusy)
       setBusy('Checking…')
       await reload()
       setResult([mode === 'replace' ? 'The app now matches the backup.' : `${nNew} missing items were added. ${plan.already} were already here.`, ...warnings])
@@ -113,7 +111,7 @@ export default function Backup() {
       {err && <Note tone="red">{err}</Note>}
       <Card title="Save a backup">
         <p className="text-sm text-slate-600">
-          One file with everything: family members, funds, all entries, SIPs, other assets, tax rules, FIRE plan, price history and login permissions. Keep it in Google Drive or on a laptop.
+          One zip file with everything: family members, funds, all entries, SIPs, wealth, photos and files, tax rules, FIRE plan, price history and login permissions. It also has the Excel tracker inside, to read on any computer.
         </p>
         <p className={`mt-2 text-sm ${days == null || days > 30 ? 'text-amber-800' : 'text-slate-600'}`}>
           {last ? `Last backup: ${when(last)}` : 'No backup taken from the app yet.'}
@@ -121,7 +119,7 @@ export default function Backup() {
         </p>
         {nPhotos > 0 && (
           <label className="mt-3 flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={photos} onChange={(e) => setPhotos(e.target.checked)} /> Include {nPhotos} {nPhotos === 1 ? 'photo' : 'photos'} (bigger file)
+            <input type="checkbox" checked={photos} onChange={(e) => setPhotos(e.target.checked)} /> Include {nPhotos} {nPhotos === 1 ? 'photo or file' : 'photos and files'} (bigger download)
           </label>
         )}
         <div className="mt-4 flex flex-wrap gap-2">
@@ -132,19 +130,23 @@ export default function Backup() {
         </div>
         {made && !busy && (
           <Note tone="green" className="mt-3">
-            Saved to Downloads as <b className="break-all">{made.name}</b> ({made.size > 1e6 ? `${(made.size / 1e6).toFixed(1)} MB` : `${Math.ceil(made.size / 1000)} KB`}).
+            Saved to Downloads as <b className="break-all">{made.name}</b> ({made.size > 1e6 ? `${(made.size / 1e6).toFixed(1)} MB` : `${Math.ceil(made.size / 1000)} KB`}){count ? `, with ${count} ${count === 1 ? 'photo or file' : 'photos and files'}` : ''}.
           </Note>
         )}
         <p className="mt-3 text-xs text-slate-500">The file is not locked with a password and shows your family's finances, so don't share it. Login passwords are never included.</p>
       </Card>
 
+      <DriveBackup />
+
       <Card title="Restore from a backup">
-        <FilePick accept=".json,application/json,text/plain" onFile={onFile} disabled={!!busy} label={file ? 'Choose another file' : 'Choose backup file'} name={file?.name} />
+        <p className="mb-3 text-sm text-slate-600">Choose a backup made here. For the automatic copy, open Google Drive on a computer, right-click the "Parivar Wealth backup" folder, choose Download, and pick that zip.</p>
+        <FilePick accept=".zip,.json,application/zip,application/x-zip-compressed,application/json" onFile={onFile} disabled={!!busy} label={file ? 'Choose another file' : 'Choose backup file'} name={file?.name} />
         {file && plan && (
           <div className="mt-4 space-y-3 text-sm">
             <div className="rounded-md bg-slate-50 p-3">
-              Backup of <b>{when(file.b.created_at)}</b>: {file.b.txns.length} entries, {file.b.sips.length} SIPs, {file.b.assets.length} other assets, {file.b.holders.length} family members
-              {Object.keys(file.b.photos).length ? `, ${Object.keys(file.b.photos).length} photos` : ''}.
+              Backup of <b>{when(file.o.data.created_at)}</b>: {file.o.data.txns.length} entries, {file.o.data.sips.length} SIPs, {file.o.data.assets.length} other assets, {file.o.data.holders.length} family members
+              {file.o.listed ? `, ${file.o.present} of ${file.o.listed} photos and files` : ''}.
+              {file.o.present < file.o.listed && <span className="mt-1 block text-amber-800">{file.o.listed - file.o.present} files are not in this backup. They still open if they are in the app's storage.</span>}
             </div>
             {(
               [
