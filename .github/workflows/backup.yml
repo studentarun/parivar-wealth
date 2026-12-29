@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
+
       - name: Install Postgres 17 client
         run: |
           sudo apt-get update -qq
@@ -36,9 +38,19 @@ jobs:
           $PG/pg_dump --dbname="$DB_URL" --schema=public --format=custom --file=public.dump
           # Login accounts, so family members keep their existing passwords
           $PG/pg_dump --dbname="$DB_URL" --data-only --table=auth.users --table=auth.identities --file=auth.sql
-          # List of uploaded photos (file names only - not the images themselves)
+          # List of uploaded photos and files (the files themselves are saved in the next step)
           $PG/pg_dump --dbname="$DB_URL" --data-only --table=storage.objects --file=storage-objects.sql
           ls -lh
+
+      # The database dump alone has only the file names. A problem here must not lose the dump,
+      # so the job goes on and is marked red at the very end.
+      - name: Save photos and files
+        id: files
+        continue-on-error: true
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: python3 parivar-wealth/scripts/backup_files.py backup/files
 
       - name: Encrypt
         env:
@@ -54,3 +66,9 @@ jobs:
           name: parivar-backup-${{ github.run_id }}
           path: parivar-backup-*.tar.gz.gpg
           retention-days: 30
+
+      - name: Report missing files
+        if: steps.files.outcome == 'failure'
+        run: |
+          echo "The database is backed up, but some photos or files are not. See the step 'Save photos and files'."
+          exit 1
