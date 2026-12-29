@@ -6,6 +6,7 @@ import { compressImage } from '../../app/photo'
 import { ASSET_TYPES } from '../../core/assets'
 import { fmtDate } from '../../core/dates'
 import { FIELDS, NOMINEE_FIELD, SHARE_FIELD } from './fields'
+import { errText } from '../../data/store'
 
 function Photo({ path, onDelete }: { path: string; onDelete?: () => void }) {
   const { store } = useApp()
@@ -59,7 +60,7 @@ export default function AssetDetail() {
       toast(`${paths.length} photo${paths.length > 1 ? 's' : ''} added`)
       reload()
     } catch (e) {
-      alert('Upload failed: ' + (e instanceof Error ? e.message : String(e)))
+      alert('Upload failed: ' + errText(e))
     } finally {
       setBusy(false)
       if (fileRef.current) fileRef.current.value = ''
@@ -85,7 +86,7 @@ export default function AssetDetail() {
       <div className="flex flex-wrap gap-1.5">
         <Badge tone="teal">{a.holder_id ? holderName(a.holder_id) : 'Family / joint'}</Badge>
         <Badge>
-          {meta.icon} {meta.label}
+          {meta.label}
         </Badge>
         {v && v.share < 1 && <Badge>{Math.round(v.share * 100)}% share</Badge>}
       </div>
@@ -119,7 +120,7 @@ export default function AssetDetail() {
               {al.text}
             </div>
           ))}
-          {v.taxNote && <div className="mt-3 text-xs text-slate-600">🧾 {v.taxNote}</div>}
+          {v.taxNote && <div className="mt-3 text-xs text-slate-600">{v.taxNote}</div>}
         </Card>
       )}
 
@@ -128,9 +129,9 @@ export default function AssetDetail() {
         right={
           can('add') && (
             <>
-              <input ref={fileRef} type="file" accept="image/*" multiple capture="environment" className="hidden" onChange={(e) => addPhotos(e.target.files)} />
+              <input ref={fileRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => addPhotos(e.target.files)} />
               <Btn small onClick={() => fileRef.current?.click()} disabled={busy}>
-                {busy ? 'Uploading…' : '📷 Add photo'}
+                {busy ? 'Uploading…' : 'Add photo'}
               </Btn>
             </>
           )

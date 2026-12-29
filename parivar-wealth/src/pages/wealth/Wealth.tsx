@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useApp } from '../../app/state'
 import { Badge, Btn, Card, Chips, Empty, Gain, inr, Page, ShareBar } from '../../app/ui'
-import { ASSET_TYPES } from '../../core/assets'
+import { AssetIcon, I, Icon } from '../../app/icons'
+import { ASSET_TYPES, type AssetType } from '../../core/assets'
 import { sumH } from '../../core/valuation'
 
 export function useNetWorth(who = 'all') {
@@ -24,9 +25,9 @@ export default function Wealth() {
   const [who, setWho] = useState('all')
   const nw = useNetWorth(who)
   const gross = nw.funds.value + nw.assetsTotal
-  const rows: [string, string, number][] = [
-    ['📈', 'Mutual funds & stocks', nw.funds.value],
-    ...ASSET_TYPES.filter((t) => t.v !== 'loan' && t.v !== 'insurance' && nw.byType.get(t.v)).map((t) => [t.icon, t.label, nw.byType.get(t.v)!] as [string, string, number]),
+  const rows: [AssetType | 'funds', string, number][] = [
+    ['funds', 'Mutual funds & stocks', nw.funds.value],
+    ...ASSET_TYPES.filter((t) => t.v !== 'loan' && t.v !== 'insurance' && nw.byType.get(t.v)).map((t) => [t.v, t.label, nw.byType.get(t.v)!] as [AssetType, string, number]),
   ]
   const alerts = nw.items.flatMap((x) => x.v.alerts.map((al) => ({ ...al, x })))
   return (
@@ -46,8 +47,8 @@ export default function Wealth() {
             .map(([icon, label, v]) => (
               <div key={label}>
                 <div className="mb-1 flex justify-between text-sm">
-                  <span>
-                    {icon} {label}
+                  <span className="flex items-center gap-2">
+                    {icon === 'funds' ? <Icon d={I.trend} className="h-4 w-4 text-teal-700" /> : <AssetIcon type={icon} className="h-4 w-4 text-teal-700" />} {label}
                   </span>
                   <span className="num text-slate-600">
                     {inr(v, true)} · {gross ? Math.round((v / gross) * 100) : 0}%
@@ -89,11 +90,11 @@ export default function Wealth() {
         const list = nw.items.filter((x) => x.a.type === t.v)
         if (!list.length) return null
         return (
-          <Card key={t.v} title={`${t.icon} ${t.label}`} right={<span className="num text-sm text-slate-600">{t.v === 'insurance' ? `${list.length} policies` : inr(list.reduce((s, x) => s + x.v.value, 0), true)}</span>}>
+          <Card key={t.v} title={<span className="flex items-center gap-2"><AssetIcon type={t.v} /> {t.label}</span>} right={<span className="num text-sm text-slate-600">{t.v === 'insurance' ? `${list.length} policies` : inr(list.reduce((s, x) => s + x.v.value, 0), true)}</span>}>
             <div className="divide-y divide-slate-100">
               {list.map(({ a, v }) => (
                 <Link key={a.id} to={`/wealth/${a.id}`} className="flex items-center gap-3 py-2.5 hover:bg-slate-50">
-                  {a.photos?.length ? <span className="text-xs text-slate-400">📷{a.photos.length}</span> : null}
+                  {a.photos?.length ? <span className="text-xs text-slate-400">{a.photos.length} {a.photos.length === 1 ? 'photo' : 'photos'}</span> : null}
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm font-medium">{a.name}</div>
                     <div className="flex flex-wrap gap-1.5 text-xs text-slate-500">

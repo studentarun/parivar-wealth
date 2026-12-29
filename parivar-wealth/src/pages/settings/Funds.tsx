@@ -1,4 +1,6 @@
+import { useState } from 'react'
 import { useApp } from '../../app/state'
+import { NumInput } from '../../app/num'
 import { Badge, Card, inr, Page } from '../../app/ui'
 import type { Category, Instrument, TaxClass } from '../../core/types'
 
@@ -59,19 +61,9 @@ export default function Funds() {
               ))}
             </select>
             <div className="flex items-center gap-1 text-xs">
-              <input
-                disabled={!edit}
-                className="w-14"
-                defaultValue={i.exit_load_pct}
-                onBlur={(e) => Number(e.target.value) !== i.exit_load_pct && save(i, { exit_load_pct: Number(e.target.value) || 0 })}
-              />
+              <SaveNum disabled={!edit} label="Exit load %" className="w-14" value={i.exit_load_pct} onSave={(v) => save(i, { exit_load_pct: v })} />
               % exit load if sold within
-              <input
-                disabled={!edit}
-                className="w-16"
-                defaultValue={i.exit_load_days}
-                onBlur={(e) => Number(e.target.value) !== i.exit_load_days && save(i, { exit_load_days: Number(e.target.value) || 0 })}
-              />
+              <SaveNum disabled={!edit} int label="Exit load days" className="w-16" value={i.exit_load_days} onSave={(v) => save(i, { exit_load_days: v })} />
               days
             </div>
           </div>
@@ -79,4 +71,10 @@ export default function Funds() {
       ))}
     </Page>
   )
+}
+
+/** Saves when you leave the box, if the number changed. */
+function SaveNum({ value, onSave, label, ...p }: { value: number; onSave: (v: number) => void; label: string; int?: boolean; disabled?: boolean; className?: string }) {
+  const [v, setV] = useState<number | null>(value)
+  return <NumInput {...p} aria-label={label} value={v} onChange={setV} onBlur={() => (v ?? 0) !== value && onSave(v ?? 0)} />
 }

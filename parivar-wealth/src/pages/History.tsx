@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useApp } from '../app/state'
-import { Badge, Card, Chips, Gain, inr, Page, units } from '../app/ui'
+import { Badge, Card, Chips, Gain, inrx, Page, units } from '../app/ui'
 import { fmtDate, fyLabel, fyOf } from '../core/dates'
 
 /** All transactions + realised profit, per financial year (handy for the tax return). */
@@ -51,7 +51,7 @@ export default function History() {
                   {t.units ? ` ${units(t.units)} @ ${t.price}` : ''}
                 </div>
               </div>
-              <span className="num">{inr(t.amount ?? (t.units ?? 0) * (t.price ?? 0))}</span>
+              <span className="num">{inrx(t.amount ?? (t.units ?? 0) * (t.price ?? 0))}</span>
             </Link>
           ))}
         </div>

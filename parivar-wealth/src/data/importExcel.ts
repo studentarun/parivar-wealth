@@ -2,13 +2,14 @@
 // Sold fundsStocks / MF_Map / AMFI_NAV sheets) and turns it into app records.
 import * as XLSX from 'xlsx'
 import { defaultExitLoad, guessCategory, guessKind, guessTaxClass } from '../core/classify'
-import { addDays, daysBetween, toISODate, todayIST } from '../core/dates'
-import type { Instrument, PricePoint, SchemeRow, Txn } from '../core/types'
+import { toISODate, todayIST } from '../core/dates'
+import { detectSips } from '../core/detect'
+import { priceKey, type Instrument, type PricePoint, type SchemeRow, type Txn } from '../core/types'
 
 export interface ImportPlan {
   holders: string[]
   instruments: Omit<Instrument, 'id'>[]
-  txns: (Omit<Txn, 'id' | 'holder_id' | 'instrument_id'> & { holder: string; instKey: string })[]
+  txns: (Omit<Txn, 'id' | 'holder_id' | 'instrument_id'> & { holder: string; instKey: string; altKey?: string })[]
   prices: PricePoint[]
   sips: { holder: string; instKey: string; name: string; amount: number; day: number; last: string; count: number }[]
   schemes: SchemeRow[]
@@ -17,17 +18,32 @@ export interface ImportPlan {
 }
 
 type Row = unknown[]
-const num = (v: unknown) => (v == null || v === '' ? NaN : Number(String(v).replace(/[,₹\s]/g, '')))
+const num = (v: unknown) => (v == null || String(v).trim() === '' ? NaN : Number(String(v).replace(/[,₹\s]|Rs\.?/gi, '')))
 const str = (v: unknown) => (v == null ? '' : String(v).trim())
-const ikey = (kind: string, code: string) => `${kind}:${code}`
+/** same key as prices use, so a symbol is one instrument whether we call it a stock or an ETF */
+const ikey = (kind: Instrument['kind'], code: string) => priceKey({ kind, code })
 
-function table(wb: XLSX.WorkBook, name: string, must: string): { head: string[]; rows: Row[] } | null {
+type Sheet = { head: string[]; rows: Row[]; first: number }
+function table(wb: XLSX.WorkBook, name: string, must: string): Sheet | null {
   const sheetName = wb.SheetNames.find((n) => n.toLowerCase().replace(/\s/g, '') === name.toLowerCase().replace(/\s/g, ''))
   if (!sheetName) return null
-  const all = XLSX.utils.sheet_to_json<Row>(wb.Sheets[sheetName], { header: 1, raw: true, defval: null })
+  const all = XLSX.utils.sheet_to_json<Row>(wb.Sheets[sheetName], { header: 1, raw: true, defval: null, blankrows: true })
   const hi = all.findIndex((r) => r.some((c) => str(c).toLowerCase() === must.toLowerCase()))
   if (hi < 0) return null
-  return { head: all[hi].map((c) => str(c).toLowerCase()), rows: all.slice(hi + 1) }
+  return { head: all[hi].map((c) => str(c).toLowerCase()), rows: all.slice(hi + 1), first: hi + 2 }
+}
+function trimRange(ws: XLSX.WorkSheet) {
+  if (!ws['!ref']) return
+  const r = XLSX.utils.decode_range(ws['!ref'])
+  if (r.e.r < 5000) return
+  let max = 0
+  for (const a of Object.keys(ws)) {
+    if (a[0] === '!') continue
+    const c = ws[a]
+    if (c.v != null && c.v !== '') max = Math.max(max, XLSX.utils.decode_cell(a).r)
+  }
+  r.e.r = max
+  ws['!ref'] = XLSX.utils.encode_range(r)
 }
 const col = (head: string[], ...names: string[]) => {
   for (const n of names) {
@@ -38,12 +54,35 @@ const col = (head: string[], ...names: string[]) => {
 }
 
 export function parseWorkbook(buf: ArrayBuffer): ImportPlan {
-  const wb = XLSX.read(buf, { type: 'array', cellDates: false })
+  let wb: XLSX.WorkBook
+  try {
+    wb = XLSX.read(buf, { type: 'array', cellDates: false })
+  } catch (e) {
+    if (/password|encrypt/i.test(String(e))) throw new Error('This workbook has a password. Remove the password in Excel, save, and choose it again.')
+    throw new Error('This file could not be opened as an Excel workbook. Choose the .xlsx file of your tracker.')
+  }
+  // A sheet formatted to the very last row would make a phone run out of memory: trim to real cells.
+  for (const n of wb.SheetNames) trimRange(wb.Sheets[n])
   const warnings: string[] = []
   const holders = new Set<string>()
   const insts = new Map<string, Omit<Instrument, 'id'>>()
   const txns: ImportPlan['txns'] = []
   const prices: PricePoint[] = []
+  const skipped: string[] = []
+  const skip = (sheet: string, row: number, why: string) => skipped.push(`${sheet} row ${row}: ${why}, row skipped`)
+  const need = (sheet: string, cols: Record<string, number>) => {
+    const miss = Object.entries(cols).filter(([, i]) => i < 0).map(([n]) => `"${n}"`)
+    if (miss.length) warnings.push(`Sheet "${sheet}" has no column ${miss.join(', ')}. Check the heading names`)
+  }
+  /** units × price = amount: work out the one that is blank, or give up on the row */
+  const complete = (units: number, price: number, amount: number) => {
+    if (!isFinite(price) && units && isFinite(amount)) price = Math.round((Math.abs(amount) / Math.abs(units)) * 10000) / 10000
+    if (!isFinite(amount)) amount = Math.abs(units) * price
+    return isFinite(price) && price >= 0 && isFinite(amount) ? { price, amount } : null
+  }
+  /** holder|date|units → AMFI code, to recognise a fund again after it moves to the Sold sheet */
+  const mfRows = new Map<string, { code: string; name: string }>()
+  const mfRowKey = (h: string, d: string, u: number) => `${h.toLowerCase()}|${d}|${u.toFixed(3)}`
 
   // AMFI scheme list (code → proper name, latest NAV)
   const schemes: SchemeRow[] = []
@@ -69,7 +108,7 @@ export function parseWorkbook(buf: ArrayBuffer): ImportPlan {
       if (name && code) map.set(name.toLowerCase(), { code, date: toISODate(r[2]), nav: num(r[3]) })
     }
   }
-  let asOf = [...map.values()].map((m) => m.date).filter(Boolean).sort().pop() ?? todayIST()
+  const asOf = [...map.values()].map((m) => m.date).filter(Boolean).sort().pop() ?? todayIST()
 
   const addInst = (kind: 'MF' | 'STOCK' | 'ETF', code: string, name: string) => {
     const k = ikey(kind, code)
@@ -91,6 +130,7 @@ export function parseWorkbook(buf: ArrayBuffer): ImportPlan {
   }
 
   // Mutual funds (active rows)
+  const noCode = new Set<string>()
   const mf = table(wb, 'Mutual Funds', 'Scheme')
   if (mf) {
     const h = mf.head
@@ -104,31 +144,39 @@ export function parseWorkbook(buf: ArrayBuffer): ImportPlan {
       col(h, 'current price'),
       col(h, 'active/sold'),
     ]
-    for (const r of mf.rows) {
+    need('Mutual Funds', { 'In Month': cD, 'Maa/Papa/Self': cH, 'No of Shares/Units': cU })
+    mf.rows.forEach((r, ix) => {
+      const row = mf.first + ix
       const scheme = str(r[cS])
-      if (!scheme) continue
-      if (cSt >= 0 && str(r[cSt]).toLowerCase() === 'sold') continue
+      if (!scheme) return
+      const sold = cSt >= 0 && str(r[cSt]).toLowerCase() === 'sold'
       const m = map.get(scheme.toLowerCase())
       if (!m) {
-        warnings.push(`No AMFI code for "${scheme}" in MF_Map — skipped`)
-        continue
+        if (!sold && !noCode.has(scheme)) warnings.push(`No AMFI code for "${scheme}" in MF_Map, so its rows are skipped`)
+        noCode.add(scheme)
+        return
       }
+      const holder = str(r[cH])
       const date = toISODate(r[cD])
       const units = num(r[cU])
-      const price = num(r[cP])
-      const amount = num(r[cA])
-      if (!date || !isFinite(units) || units === 0) continue
-      const holder = str(r[cH])
-      holders.add(holder)
       const sname = schemeByCode.get(m.code)?.name ?? scheme.replace(/^D\d+G\s+/, '')
+      if (date && isFinite(units)) mfRows.set(mfRowKey(holder, date, units), { code: m.code, name: sname })
+      if (sold) return
+      if (!holder) return skip('Mutual Funds', row, 'no family member')
+      if (!date) return skip('Mutual Funds', row, `date "${str(r[cD])}" not understood`)
+      if (!isFinite(units)) return skip('Mutual Funds', row, 'no units')
+      if (units === 0) return
+      const c = complete(units, num(r[cP]), num(r[cA]))
+      if (!c) return skip('Mutual Funds', row, 'no NAV or amount')
+      holders.add(holder)
       const k = addInst('MF', m.code, sname)
       // negative units in the sheet = a partial redemption at that day's NAV
-      if (units < 0) txns.push({ holder, instKey: k, date, type: 'SELL', units: -units, price, amount: -units * price, status: 'done', source: 'import', note: 'redemption' })
-      else txns.push({ holder, instKey: k, date, type: 'BUY', units, price, amount: isFinite(amount) ? amount : units * price, status: 'done', source: 'import' })
-      prices.push({ key: `MF:${m.code}`, date, price })
+      if (units < 0) txns.push({ holder, instKey: k, date, type: 'SELL', units: -units, price: c.price, amount: -units * c.price, status: 'done', source: 'import', note: 'redemption' })
+      else txns.push({ holder, instKey: k, date, type: 'BUY', units, price: c.price, amount: Math.abs(c.amount), status: 'done', source: 'import' })
+      if (c.price > 0) prices.push({ key: `MF:${m.code}`, date, price: c.price })
       const cur = num(r[cCur])
-      if (isFinite(cur) && m.date) prices.push({ key: `MF:${m.code}`, date: m.date, price: cur })
-    }
+      if (cur > 0 && m.date) prices.push({ key: `MF:${m.code}`, date: m.date, price: cur })
+    })
   } else warnings.push('Sheet "Mutual Funds" not found')
 
   // Stocks / ETFs (current holdings)
@@ -144,24 +192,30 @@ export function parseWorkbook(buf: ArrayBuffer): ImportPlan {
       col(h, 'inv amt'),
       col(h, 'current price'),
     ]
-    for (const r of st.rows) {
+    need('Stocks', { 'In Month': cD, 'Maa/Papa/Self': cH, 'No of Shares': cU })
+    st.rows.forEach((r, ix) => {
+      const row = st.first + ix
       const scrip = str(r[cS])
-      if (!scrip) continue
+      if (!scrip) return
       const sym = scrip.replace(/^(NSE|BOM|BSE):/i, '').toUpperCase()
+      const holder = str(r[cH])
       const date = toISODate(r[cD])
       const units = num(r[cU])
-      const price = num(r[cP])
-      if (!date || !isFinite(units) || units === 0) continue
-      if (/^BOM:|^BSE:/i.test(scrip)) warnings.push(`${scrip} is a BSE code — prices come from NSE, please check this stock`)
-      const holder = str(r[cH])
+      if (!holder && !date && !isFinite(units)) return // totals / notes
+      if (!holder) return skip('Stocks', row, 'no family member')
+      if (!date) return skip('Stocks', row, `date "${str(r[cD])}" not understood`)
+      if (!isFinite(units)) return skip('Stocks', row, 'no quantity')
+      if (units === 0) return
+      const c = complete(units, num(r[cP]), num(r[cA]))
+      if (!c) return skip('Stocks', row, 'no price or amount')
+      if (/^BOM:|^BSE:/i.test(scrip)) warnings.push(`${scrip} is a BSE code. Prices come from NSE, please check this stock`)
       holders.add(holder)
       const k = addInst(guessKind(sym), sym, sym)
-      const amount = num(r[cA])
-      if (units < 0) txns.push({ holder, instKey: k, date, type: 'SELL', units: -units, price, amount: -units * price, status: 'done', source: 'import', note: 'redemption' })
-      else txns.push({ holder, instKey: k, date, type: 'BUY', units, price, amount: isFinite(amount) ? amount : units * price, status: 'done', source: 'import' })
+      if (units < 0) txns.push({ holder, instKey: k, date, type: 'SELL', units: -units, price: c.price, amount: -units * c.price, status: 'done', source: 'import', note: 'redemption' })
+      else txns.push({ holder, instKey: k, date, type: 'BUY', units, price: c.price, amount: Math.abs(c.amount), status: 'done', source: 'import' })
       const cur = num(r[cCur])
-      if (isFinite(cur)) prices.push({ key: `NSE:${sym}`, date: asOf, price: cur })
-    }
+      if (cur > 0) prices.push({ key: `NSE:${sym}`, date: asOf, price: cur })
+    })
   }
 
   // Sold history (buy + sell pairs) — gives realised gains for past years
@@ -179,57 +233,51 @@ export function parseWorkbook(buf: ArrayBuffer): ImportPlan {
       col(h, 'sell price'),
       col(h, 'no of shares sold'),
     ]
-    for (const r of sold.rows) {
+    need('Sold fundsStocks', { In: cIn, 'Tarun/Anu': cH, 'No of Shares/Units': cU, Out: cOut, 'Sell Price': cSell })
+    sold.rows.forEach((r, ix) => {
+      const row = sold.first + ix
       const scrip = str(r[cS])
+      if (!scrip) return
+      const holder = str(r[cH])
       const din = toISODate(r[cIn])
       const dout = toISODate(r[cOut])
       const units = num(r[cU])
       const sp = num(r[cSell])
-      if (!scrip || !din || !dout || !isFinite(units) || !isFinite(sp)) continue
-      const holder = str(r[cH])
+      if (!holder && !din && !dout) return
+      const c = complete(units, num(r[cP]), num(r[cA]))
+      if (!holder) return skip('Sold', row, 'no family member')
+      if (!din || !dout) return skip('Sold', row, 'IN or OUT date not understood')
+      if (!(units > 0) || !isFinite(sp) || !c) return skip('Sold', row, 'units or price missing')
       holders.add(holder)
       let k: string
-      if (/^MUTF_IN:/i.test(scrip)) k = addInst('MF', scrip.replace(/^MUTF_IN:/i, ''), scrip.replace(/^MUTF_IN:/i, '').replace(/_/g, ' '))
-      else {
+      let altKey: string | undefined
+      if (/^MUTF_IN:/i.test(scrip)) {
+        // the Sold sheet uses Google codes; find the AMFI code so the sale closes the right holding
+        const g = scrip.replace(/^MUTF_IN:/i, '')
+        const mapped = map.get(scrip.toLowerCase()) ?? map.get(g.toLowerCase())
+        const same = mfRows.get(mfRowKey(holder, din, units))
+        const code = mapped?.code ?? same?.code
+        if (code) altKey = `MF:${g}`
+        k = code ? addInst('MF', code, same?.name ?? schemeByCode.get(code)?.name ?? g.replace(/_/g, ' ')) : addInst('MF', g, g.replace(/_/g, ' '))
+      } else {
+        const named = map.get(scrip.toLowerCase())
         const sym = scrip.replace(/^(NSE|BOM|BSE):/i, '').toUpperCase()
-        k = addInst(guessKind(sym), sym, sym)
+        k = named ? addInst('MF', named.code, schemeByCode.get(named.code)?.name ?? scrip) : addInst(guessKind(sym), sym, sym)
       }
-      const amount = num(r[cA])
-      const su = num(r[cSoldU])
-      txns.push({ holder, instKey: k, date: din, type: 'BUY', units, price: num(r[cP]), amount: isFinite(amount) ? amount : units * num(r[cP]), status: 'done', source: 'import', note: 'from sold sheet' })
-      txns.push({ holder, instKey: k, date: dout, type: 'SELL', units: isFinite(su) ? su : units, price: sp, amount: (isFinite(su) ? su : units) * sp, status: 'done', source: 'import', note: 'from sold sheet' })
-    }
+      const s2 = num(r[cSoldU])
+      const su = s2 > 0 ? s2 : units
+      txns.push({ holder, instKey: k, altKey, date: din, type: 'BUY', units, price: c.price, amount: Math.abs(c.amount), status: 'done', source: 'import', note: 'from sold sheet' })
+      txns.push({ holder, instKey: k, altKey, date: dout, type: 'SELL', units: su, price: sp, amount: su * sp, status: 'done', source: 'import', note: 'from sold sheet' })
+    })
   }
 
-  // Detect running SIPs: ≥3 regular buys of the same amount in the last ~4 months
-  const sips: ImportPlan['sips'] = []
-  const groups = new Map<string, typeof txns>()
-  for (const t of txns) {
-    if (t.type !== 'BUY' || t.note) continue
-    const g = groups.get(`${t.holder}|${t.instKey}`) ?? []
-    g.push(t)
-    groups.set(`${t.holder}|${t.instKey}`, g)
-  }
-  const cutoff = addDays(asOf, -125)
-  for (const [k, g] of groups) {
-    const recent = g
-      .filter((t) => t.date >= cutoff)
-      .sort((a, b) => a.date.localeCompare(b.date))
-      .slice(-3)
-    if (recent.length < 3) continue
-    const amts = recent.map((t) => t.amount ?? 0)
-    const med = amts.slice().sort((a, b) => a - b)[Math.floor(amts.length / 2)]
-    if (!amts.every((a) => Math.abs(a - med) / med < 0.05)) continue
-    const gaps = recent.slice(1).map((t, i) => daysBetween(recent[i].date, t.date))
-    if (!gaps.every((d) => d >= 20 && d <= 40)) continue
-    const days = recent.map((t) => Number(t.date.slice(8, 10)))
-    const day = Math.min(...days)
-    const [holder, instKey] = k.split('|')
-    const last = recent[recent.length - 1].date
-    sips.push({ holder, instKey, name: insts.get(instKey)!.name, amount: Math.round(med / 100) * 100 || Math.round(med), day, last, count: g.length })
-  }
+  const newest = txns.reduce((m, t) => (t.date > m ? t.date : m), asOf)
+  const sips: ImportPlan['sips'] = detectSips(
+    txns.filter((t) => t.type === 'BUY' && !t.note).map((t) => ({ holder: t.holder, key: t.instKey, kind: insts.get(t.instKey)!.kind, date: t.date, amount: t.amount ?? 0 })),
+    newest > todayIST() ? todayIST() : newest,
+  ).map((g) => ({ holder: g.holder, instKey: g.key, name: insts.get(g.key)!.name, amount: g.amount, day: g.day, last: g.last, count: g.count }))
 
-  if (!txns.length) warnings.push('No transactions found — is this the right file?')
-  asOf = asOf || todayIST()
-  return { holders: [...holders].filter(Boolean), instruments: [...insts.values()], txns, prices, sips, schemes, warnings, asOf }
+  if (!txns.length) warnings.unshift('No entries found. Is this the Finances workbook?')
+  warnings.push(...skipped)
+  return { holders: [...holders], instruments: [...insts.values()], txns, prices, sips, schemes, warnings, asOf }
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { CartesianGrid, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { useApp } from '../app/state'
+import { NumInput } from '../app/num'
 import { Badge, Btn, Card, Field, inr, Page, Stat } from '../app/ui'
 import { ASSET_TYPES, type AssetType } from '../core/assets'
 import { corpusNeeded, earliestRetireAge, lastsTill, simulate, sipNeeded, type FirePlan, type Goal } from '../core/fire'
@@ -36,10 +37,10 @@ const DEFAULT_INCLUDE: Record<string, boolean> = { funds: true, fd: true, epf: t
 const S = ['#257de0', '#f47230']
 const AXIS = { fontSize: 11, fill: '#666666' }
 
-function Num({ label, value, onChange, hint, suffix }: { label: string; value: number; onChange: (v: number) => void; hint?: string; suffix?: string }) {
+function Num({ label, value, onChange, hint, suffix, int, min, max }: { int?: boolean; min?: number; max?: number; label: string; value: number; onChange: (v: number) => void; hint?: string; suffix?: string }) {
   return (
     <Field label={label + (suffix ? ` (${suffix})` : '')} hint={hint}>
-      <input inputMode="decimal" value={Number.isFinite(value) ? String(value) : ''} onChange={(e) => onChange(Number(e.target.value.replace(/[^\d.]/g, '')) || 0)} />
+      <NumInput value={value} int={int} min={min} max={max} onChange={(v) => onChange(v ?? 0)} />
     </Field>
   )
 }
@@ -67,11 +68,11 @@ export default function Fire() {
     const inScope = (h: string | null) => (h == null ? hs.has('joint') : hs.has(h))
     const parts: { key: string; label: string; value: number }[] = []
     const funds = d.holdings.filter((h) => inScope(h.pos.holder_id)).reduce((t, h) => t + h.value, 0)
-    parts.push({ key: 'funds', label: '📈 Mutual funds & stocks', value: funds })
+    parts.push({ key: 'funds', label: 'Mutual funds & stocks', value: funds })
     for (const t of ASSET_TYPES) {
       if (t.v === 'insurance') continue
       const v = d.assets.filter((x) => x.a.type === t.v && inScope(x.a.holder_id)).reduce((a, x) => a + x.v.value, 0)
-      if (v) parts.push({ key: t.v, label: `${t.icon} ${t.label}`, value: v })
+      if (v) parts.push({ key: t.v, label: t.label, value: v })
     }
     const corpus0 = parts.filter((p) => s.include[p.key]).reduce((a, p) => a + p.value, 0)
     const sipAuto =
@@ -159,9 +160,9 @@ export default function Fire() {
 
       <Card title="1. About you">
         <div className="grid grid-cols-3 gap-3">
-          <Num label="Age now" value={s.plan.age} onChange={(v) => upPlan({ age: v })} />
-          <Num label="Retire at" value={s.plan.retireAge} onChange={(v) => upPlan({ retireAge: v })} />
-          <Num label="Plan till age" value={s.plan.lifeAge} onChange={(v) => upPlan({ lifeAge: v })} />
+          <Num int max={100} label="Age now" value={s.plan.age} onChange={(v) => upPlan({ age: v })} />
+          <Num int max={100} label="Retire at" value={s.plan.retireAge} onChange={(v) => upPlan({ retireAge: v })} />
+          <Num int max={120} label="Plan till age" value={s.plan.lifeAge} onChange={(v) => upPlan({ lifeAge: v })} />
         </div>
       </Card>
 
@@ -214,7 +215,7 @@ export default function Fire() {
                 <Num label="Cost today ₹" value={g.amount} onChange={(v) => setGoal(g.id, { amount: v })} />
               </div>
               <div className="col-span-3">
-                <Num label="Year" value={g.year} onChange={(v) => setGoal(g.id, { year: v })} />
+                <Num int max={2150} label="Year" value={g.year} onChange={(v) => setGoal(g.id, { year: v })} />
               </div>
               <button className="col-span-1 pb-2 text-rose-600" aria-label="Remove" onClick={() => up({ plan: { ...s.plan, goals: s.plan.goals.filter((x) => x.id !== g.id) } })}>
                 ✕

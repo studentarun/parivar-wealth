@@ -13,8 +13,8 @@ import { addDays, todayIST } from '../src/core/dates'
 import { parseBhav, parseIbja, parseNavAll, parseNavHistory } from './parsers'
 import { PriceBook } from '../src/core/prices'
 import { DEFAULT_RULES } from '../src/core/rules'
-import { dueDates, fillPending, runSips } from '../src/core/sip'
-import { type Instrument, type PricePoint, type Sip, type TaxRules, type Txn } from '../src/core/types'
+import { fillPending, noGap, openInstalments, runSips } from '../src/core/sip'
+import { priceKey, type Instrument, type PricePoint, type Sip, type TaxRules, type Txn } from '../src/core/types'
 
 const URL_ = process.env.SUPABASE_URL!
 const KEY = process.env.SUPABASE_SERVICE_KEY!
@@ -24,6 +24,7 @@ const UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKi
 const today = todayIST()
 const lines: string[] = []
 let problem = false
+let waiting = 0
 const log = (...a: unknown[]) => {
   const l = a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ')
   lines.push(l)
@@ -31,7 +32,7 @@ const log = (...a: unknown[]) => {
 }
 async function saveStatus(ok: boolean) {
   // Shown in the app under More → Price updates
-  await sb.from('settings').upsert({ key: 'nightly_status', value: { ok, at: new Date().toISOString(), today, lines: lines.slice(-40) } })
+  await sb.from('settings').upsert({ key: 'nightly_status', value: { ok, at: new Date().toISOString(), today, waiting, lines: lines.slice(-60) } })
 }
 
 async function all<T>(table: string, select = '*', filter?: (q: any) => any): Promise<T[]> {
@@ -39,7 +40,7 @@ async function all<T>(table: string, select = '*', filter?: (q: any) => any): Pr
   for (let from = 0; ; from += 1000) {
     let q = sb.from(table).select(select)
     if (filter) q = filter(q)
-    const { data, error } = await q.range(from, from + 999)
+    const { data, error } = await (table === 'prices' ? q.order('key').order('date') : q.order('id')).range(from, from + 999)
     if (error) throw error
     out.push(...(data as T[]))
     if (!data || data.length < 1000) break
@@ -100,6 +101,7 @@ async function amfiLatest(tracked: Set<string>) {
 async function amfiHistory(tracked: Set<string>, from: string, to: string) {
   let cur = from
   let n = 0
+  let ok = true
   while (cur <= to) {
     const end = addDays(cur, 30) < to ? addDays(cur, 30) : to
     const url = `https://portal.amfiindia.com/DownloadNAVHistoryReport_Po.aspx?frmdt=${amfiDate(cur)}&todt=${amfiDate(end)}`
@@ -109,11 +111,13 @@ async function amfiHistory(tracked: Set<string>, from: string, to: string) {
       await upsert('prices', rows, 'key,date')
       n += rows.length
     } catch (e) {
+      ok = false
       log('AMFI history failed', cur, end, String(e))
     }
     cur = addDays(end, 1)
   }
   log(`AMFI history ${from}..${to}: ${n} NAVs`)
+  return ok
 }
 
 // ───────── 3. NSE bhavcopy ─────────
@@ -135,12 +139,12 @@ async function nseDay(day: string, tracked: Set<string>, saveSymbols: boolean): 
   return true
 }
 
-async function yahooFallback(symbols: string[]) {
+async function yahooFallback(symbols: string[], range = '10d') {
   // Used only if NSE blocks the download. Yahoo mirrors NSE closes (unofficial).
   const rows: PricePoint[] = []
   for (const s of symbols) {
     try {
-      const j: any = await (await get(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(s)}.NS?range=10d&interval=1d`, 2)).json()
+      const j: any = await (await get(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(s)}.NS?range=${range}&interval=1d`, 2)).json()
       const r = j.chart.result[0]
       r.timestamp.forEach((t: number, i: number) => {
         const close = r.indicators.quote[0].close[i]
@@ -234,13 +238,36 @@ async function main() {
   const mfCodes = new Set(instruments.filter((i) => i.kind === 'MF').map((i) => i.code))
   const nseSyms = new Set(instruments.filter((i) => i.kind !== 'MF').map((i) => i.code))
 
-  // Which past dates do we need prices for? (oldest unprocessed SIP instalment / pending order)
+  // Which past dates do we need prices for? (every open SIP instalment / waiting order)
   const instById = new Map(instruments.map((i) => [i.id, i]))
-  let need = today
-  for (const s of sips) if (s.active) for (const d of dueDates(s, s.last_run_date, today).slice(0, 1)) if (d < need) need = d
-  for (const t of pending) if (t.date < need) need = t.date
-  const needFrom = need < addDays(today, -120) ? addDays(today, -120) : need
-  log(`today ${today}; need prices from ${needFrom}; ${mfCodes.size} funds, ${nseSyms.size} stocks/ETFs tracked`)
+  const loadBuys = async () => {
+    const ids = [...new Set(sips.filter((s) => s.active).map((s) => s.instrument_id))]
+    if (!ids.length) return []
+    return (await all<Txn>('txns', '*', (q) => q.eq('type', 'BUY').in('instrument_id', ids))).map((t) => ({ ...t, amount: t.amount == null ? null : Number(t.amount) }))
+  }
+  const needs: { key: string; inst: Instrument; from: string }[] = []
+  for (const o of openInstalments(sips, instruments, await loadBuys(), today)) if (!o.have) needs.push({ key: priceKey(o.inst), inst: o.inst, from: o.due })
+  for (const t of pending) {
+    const i = instById.get(t.instrument_id)
+    if (i) needs.push({ key: priceKey(i), inst: i, from: t.after_cutoff ? addDays(t.date, 1) : t.date })
+  }
+  const loadBook = async () => {
+    if (!needs.length) return new PriceBook()
+    const from = needs.reduce((m, n) => (n.from < m ? n.from : m), today)
+    const keys = [...new Set(needs.map((n) => n.key))]
+    const pts: PricePoint[] = []
+    for (let i = 0; i < keys.length; i += 50) pts.push(...(await all<PricePoint>('prices', 'key,date,price', (q) => q.gte('date', from).in('key', keys.slice(i, i + 50)))))
+    return new PriceBook(pts.map((p) => ({ ...p, price: Number(p.price) })))
+  }
+  /** instalments/orders whose exact price is not in the database yet */
+  const unmet = async () => {
+    const book = await loadBook()
+    return needs.filter((n) => {
+      const p = book.onOrAfter(n.key, n.from, today)
+      return !p || !noGap(n.from, p.date)
+    })
+  }
+  log(`today ${today}; ${sips.filter((s) => s.active).length} running SIPs, ${needs.length} instalments/orders to price; ${mfCodes.size} funds, ${nseSyms.size} stocks/ETFs tracked`)
 
   try {
     await amfiLatest(mfCodes)
@@ -248,23 +275,61 @@ async function main() {
     problem = true
     log('AMFI latest failed: ' + String(e))
   }
-  if (mfCodes.size && needFrom < addDays(today, -1)) {
-    await amfiHistory(mfCodes, needFrom, addDays(today, -1))
+  /** periods whose NAVs were fully downloaded: a missing day there is a holiday, not a gap */
+  const complete: { from: string; to: string }[] = []
+  try {
+    // only the weeks that are needed, joined where they overlap
+    const wins: { from: string; to: string }[] = []
+    for (const n of (await unmet()).filter((x) => x.inst.kind === 'MF').sort((a, b) => a.from.localeCompare(b.from))) {
+      const to = addDays(n.from, 7) < addDays(today, -1) ? addDays(n.from, 7) : addDays(today, -1)
+      if (n.from > to) continue
+      const w = wins[wins.length - 1]
+      if (w && n.from <= addDays(w.to, 1)) w.to = to > w.to ? to : w.to
+      else wins.push({ from: n.from, to })
+    }
+    for (const w of wins.slice(0, 40)) if (await amfiHistory(mfCodes, w.from, w.to)) complete.push(w)
+    if (wins.length > 40) log(`${wins.length - 40} older periods left for the next run`)
+  } catch (e) {
+    problem = true
+    log('AMFI history failed: ' + String(e))
   }
 
   if (nseSyms.size) {
-    let ok = 0
-    const start = needFrom < addDays(today, -10) ? addDays(today, -10) : needFrom
-    for (let d = today; d >= start; d = addDays(d, -1)) {
-      const dow = new Date(d + 'T00:00:00Z').getUTCDay()
-      if (dow === 0 || dow === 6) continue
-      const { count } = await sb.from('prices').select('key', { count: 'exact', head: true }).like('key', 'NSE:%').eq('date', d)
-      if (count && d !== today) continue
-      if (await nseDay(d, nseSyms, ok === 0)) ok++
+    const tried = new Map<string, boolean>()
+    const day = async (d: string, saveSymbols = false) => {
+      if (!tried.has(d)) tried.set(d, await nseDay(d, nseSyms, saveSymbols))
+      return tried.get(d)!
     }
-    if (!ok) {
-      log('NSE bhavcopy not reachable — using Yahoo fallback')
-      await yahooFallback([...nseSyms])
+    const weekday = (d: string) => ![0, 6].includes(new Date(d + 'T00:00:00Z').getUTCDay())
+    try {
+      // latest close: today, or the last trading day if today's file isn't out
+      for (let d = today, n = 0; n < 5; d = addDays(d, -1)) {
+        if (!weekday(d)) continue
+        n++
+        if (await day(d, true)) break
+      }
+      // the exact days that SIP instalments / orders need, however old
+      for (const n of (await unmet()).filter((x) => x.inst.kind !== 'MF')) {
+        for (let d = n.from; d <= today && d <= addDays(n.from, 7); d = addDays(d, 1)) if (weekday(d) && (await day(d))) break
+      }
+    } catch (e) {
+      problem = true
+      log('NSE failed: ' + String(e))
+    }
+    try {
+      if (![...tried.values()].some(Boolean)) {
+        log('NSE bhavcopy not reachable, using Yahoo fallback')
+        await yahooFallback([...nseSyms])
+      }
+      // still missing (NSE blocked, or an archive day not available)
+      const left = (await unmet()).filter((x) => x.inst.kind !== 'MF' && x.from < today)
+      if (left.length) {
+        const oldest = left.reduce((m, n) => (n.from < m ? n.from : m), today)
+        await yahooFallback([...new Set(left.map((n) => n.inst.code))], oldest > addDays(today, -28) ? '1mo' : oldest > addDays(today, -360) ? '1y' : '5y')
+      }
+    } catch (e) {
+      problem = true
+      log('Yahoo fallback failed: ' + String(e))
     }
   }
 
@@ -284,19 +349,24 @@ async function main() {
     log('Month-end history failed: ' + String(e))
   }
 
-  // SIPs + pending orders
-  const pts = await all<PricePoint>('prices', 'key,date,price', (q) => q.gte('date', addDays(needFrom, -3)))
-  const book = new PriceBook(pts.map((p) => ({ ...p, price: Number(p.price) })))
-  const run = runSips(sips, instruments, book, today, rules)
-  if (run.newTxns.length) {
-    const { error } = await sb.from('txns').insert(run.newTxns)
-    if (error) throw error
+  // SIPs + pending orders. Entries are read again here, so anything added meanwhile isn't duplicated.
+  const must = ({ error }: { error: { message: string } | null }) => {
+    if (error) throw new Error(error.message)
   }
-  for (const u of run.sipUpdates) await sb.from('sips').update({ last_run_date: u.last_run_date }).eq('id', u.id)
+  const book = await loadBook()
+  const run = runSips(sips, instruments, book, today, rules, await loadBuys(), {
+    strict: (i, due) => i.kind === 'MF' && !complete.some((w) => w.from <= due && due <= w.to),
+  })
+  if (run.newTxns.length) must(await sb.from('txns').upsert(run.newTxns, { onConflict: 'id', ignoreDuplicates: true }))
+  for (const u of run.sipUpdates) must(await sb.from('sips').update({ last_run_date: u.last_run_date }).eq('id', u.id))
   const fills = fillPending(pending, instruments, book, today, rules)
-  for (const f of fills) await sb.from('txns').update(f.patch).eq('id', f.id)
+  for (const f of fills) must(await sb.from('txns').update(f.patch).eq('id', f.id).eq('status', 'pending'))
   log(`SIP instalments added: ${run.newTxns.length}; pending orders filled: ${fills.length}`)
+  const sipName = (id: string) => instById.get(sips.find((s) => s.id === id)?.instrument_id ?? '')?.name ?? id
   for (const t of run.newTxns) log('  +', instById.get(t.instrument_id)?.name, t.date, t.amount, '@', t.price)
+  for (const w of run.waiting) log('  waiting for price:', sipName(w.sip_id), 'due', w.due)
+  for (const w of run.tooSmall) log('  amount too small for one unit:', sipName(w.sip_id), 'due', w.due, 'price', w.price)
+  waiting = run.waiting.length
 }
 
 main()

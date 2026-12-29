@@ -1,5 +1,6 @@
 // Demo store: keeps everything in this browser only (localStorage). Used to try the app
 // with your Excel before the free cloud database is set up.
+import { blobToDataUrl } from '../app/photo'
 import { DEFAULT_RULES } from '../core/rules'
 import type { AppUser, DBState, PricePoint, SchemeRow, StockRow, TaxRules } from '../core/types'
 import type { MetalRates } from '../core/assets'
@@ -32,8 +33,8 @@ function read<T>(k: string, d: T): T {
 function write(k: string, v: unknown) {
   try {
     localStorage.setItem(k, JSON.stringify(v))
-  } catch (e) {
-    console.warn('Could not save demo data', e)
+  } catch {
+    throw new Error('This browser has no space left for demo data. Remove some photos, or use the family app.')
   }
 }
 
@@ -121,15 +122,19 @@ export class DemoStore implements Store {
   async pricesFrom(key: string, from: string) {
     return this.d.prices.filter((p) => p.key === key && p.date >= from).sort((a, b) => a.date.localeCompare(b.date))
   }
-  async addPrices(rows: PricePoint[]) {
+  async addPrices(rows: PricePoint[], onlyNew = false) {
     const m = new Map(this.d.prices.map((p) => [`${p.key}|${p.date}`, p]))
-    for (const r of rows) m.set(`${r.key}|${r.date}`, r)
+    for (const r of rows) if (Number.isFinite(r.price) && !(onlyNew && m.has(`${r.key}|${r.date}`))) m.set(`${r.key}|${r.date}`, r)
     this.d.prices = [...m.values()]
     this.save()
   }
   async seedSchemes(rows: SchemeRow[]) {
     this.schemes = rows
-    write(SKEY, rows)
+    try {
+      write(SKEY, rows)
+    } catch {
+      /* the search list is optional: it still works until the page is closed */
+    }
   }
   async currentUser(): Promise<AppUser> {
     return { user_id: 'demo', email: 'demo@local', display_name: 'You (demo)', role: 'admin', perms: ALL_PERMS }
@@ -152,11 +157,7 @@ export class DemoStore implements Store {
   }
   async uploadPhoto(blob: Blob) {
     // demo: keep the (already compressed) photo inline in this browser
-    return await new Promise<string>((res) => {
-      const r = new FileReader()
-      r.onload = () => res(String(r.result))
-      r.readAsDataURL(blob)
-    })
+    return blobToDataUrl(blob)
   }
   async photoUrl(path: string) {
     return path
@@ -164,6 +165,28 @@ export class DemoStore implements Store {
   async removePhoto() {}
   async allPrices() {
     return [...this.d.prices]
+  }
+  async upsert(table: Table, rows: object[], ignore = false) {
+    const m = new Map((this.d[table] as { id: string }[]).map((r) => [r.id, r]))
+    for (const r of rows as { id: string }[]) if (!(ignore && m.has(r.id))) m.set(r.id, { ...m.get(r.id), ...r })
+    ;(this.d as unknown as Record<string, object[]>)[table] = [...m.values()]
+    this.log('INSERT', table, { rows: rows.length })
+    this.save()
+  }
+  async removeMany(table: Table, ids: string[]) {
+    const gone = new Set(ids)
+    ;(this.d as unknown as Record<string, object[]>)[table] = (this.d[table] as { id: string }[]).filter((x) => !gone.has(x.id))
+    this.log('DELETE', table, { rows: ids.length })
+    this.save()
+  }
+  async allSettings() {
+    return { ...this.d.settings }
+  }
+  async photoData(path: string) {
+    return path
+  }
+  async putPhoto(_path: string, blob: Blob) {
+    return this.uploadPhoto(blob)
   }
   async reset() {
     this.d = empty()

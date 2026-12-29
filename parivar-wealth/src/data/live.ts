@@ -4,6 +4,7 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { DEFAULT_RULES } from '../core/rules'
 import type { AppUser, DBState, PricePoint, SchemeRow, StockRow, TaxRules } from '../core/types'
 import type { MetalRates } from '../core/assets'
+import { blobToDataUrl } from '../app/photo'
 import type { AuditRow, Store, Table } from './store'
 
 export function makeClient(url: string, key: string) {
@@ -57,7 +58,7 @@ export class LiveStore implements Store {
   async insert<T>(table: Table, rows: object[]): Promise<T[]> {
     const out: T[] = []
     for (let i = 0; i < rows.length; i += 500) {
-      const { data, error } = await this.sb.from(table).insert(rows.slice(i, i + 500)).select()
+      const { data, error } = await this.sb.from(table).insert(rows.slice(i, i + 500), { defaultToNull: false }).select()
       if (error) throw error
       out.push(...(data as T[]))
     }
@@ -100,14 +101,14 @@ export class LiveStore implements Store {
     return (data ?? []) as StockRow[]
   }
   async pricesFrom(key: string, from: string): Promise<PricePoint[]> {
-    const { data } = await this.sb.from('prices').select('*').eq('key', key).gte('date', from).order('date').limit(30)
+    const { data } = await this.sb.from('prices').select('*').eq('key', key).gte('date', from).order('date').limit(400)
     return (data ?? []).map((p: any) => ({ key: p.key, date: p.date, price: Number(p.price) }))
   }
-  async addPrices(rows: PricePoint[]) {
-    const m = new Map(rows.map((r) => [`${r.key}|${r.date}`, r]))
+  async addPrices(rows: PricePoint[], onlyNew = false) {
+    const m = new Map(rows.filter((r) => Number.isFinite(r.price)).map((r) => [`${r.key}|${r.date}`, r]))
     const list = [...m.values()]
     for (let i = 0; i < list.length; i += 500) {
-      const { error } = await this.sb.from('prices').upsert(list.slice(i, i + 500))
+      const { error } = await this.sb.from('prices').upsert(list.slice(i, i + 500), { onConflict: 'key,date', ignoreDuplicates: onlyNew })
       if (error) throw error
     }
   }
@@ -160,6 +161,34 @@ export class LiveStore implements Store {
   async allPrices(): Promise<PricePoint[]> {
     const rows = await all(() => this.sb.from('prices').select('key,date,price').order('key').order('date'))
     return rows.map((p: any) => ({ key: p.key, date: p.date, price: Number(p.price) }))
+  }
+  async upsert(table: Table, rows: object[], ignore = false) {
+    for (let i = 0; i < rows.length; i += 500) {
+      const { error } = await this.sb.from(table).upsert(rows.slice(i, i + 500), { onConflict: 'id', ignoreDuplicates: ignore, defaultToNull: false })
+      if (error) throw error
+    }
+  }
+  async removeMany(table: Table, ids: string[]) {
+    for (let i = 0; i < ids.length; i += 100) {
+      const { error } = await this.sb.from(table).delete().in('id', ids.slice(i, i + 100))
+      if (error) throw error
+    }
+  }
+  async allSettings() {
+    const { data, error } = await this.sb.from('settings').select('key,value')
+    if (error) throw error
+    return Object.fromEntries((data ?? []).map((r: any) => [r.key, r.value]))
+  }
+  async photoData(path: string) {
+    const { data, error } = await this.sb.storage.from('photos').download(path)
+    if (error) throw error
+    return blobToDataUrl(data)
+  }
+  async putPhoto(path: string, blob: Blob) {
+    if (path.startsWith('data:')) return this.uploadPhoto(blob, 'photo.jpg') // from a demo backup
+    const { error } = await this.sb.storage.from('photos').upload(path, blob, { contentType: blob.type || 'image/jpeg' })
+    if (error && !/exists|duplicate/i.test(error.message)) throw error
+    return path
   }
   async signOut() {
     await this.sb.auth.signOut()

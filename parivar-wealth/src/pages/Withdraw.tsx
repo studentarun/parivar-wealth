@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useApp } from '../app/state'
+import { NumText } from '../app/num'
 import { Badge, Btn, Card, Chips, Field, Gain, inr, Page, units as fu } from '../app/ui'
 import { daysBetween, fmtDate } from '../core/dates'
 import { ltDate, simulateSell, unitsOf, unlockDate } from '../core/lots'
 import { roundUnits } from '../core/sip'
 import { extraTax, gainsOf, taxPersonId } from '../core/tax'
 import { priceKey } from '../core/types'
+import { errText } from '../data/store'
 
 export default function Withdraw() {
   const { holder, inst } = useParams()
@@ -74,7 +76,7 @@ export default function Withdraw() {
       await reload()
       nav(`/h/${h.pos.holder_id}/${i.id}`)
     } catch (e) {
-      alert('Could not save: ' + (e instanceof Error ? e.message : String(e)))
+      alert('Could not save: ' + errText(e))
     } finally {
       setBusy(false)
     }
@@ -99,7 +101,7 @@ export default function Withdraw() {
           />
           {by !== 'all' && (
             <Field label={by === 'amount' ? 'Amount (₹)' : 'Units'}>
-              <input inputMode="decimal" value={val} onChange={(e) => setVal(e.target.value)} />
+              <NumText value={val} onChange={setVal} int={by === 'units' && i.kind !== 'MF'} />
             </Field>
           )}
           {calc && calc.sellable < unitsOf(h.pos) - 1e-6 && (
@@ -148,7 +150,7 @@ export default function Withdraw() {
           )}
           {calc.wait && (
             <div className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
-              ⏳ Wait until <b>{fmtDate(calc.wait.date)}</b> and this sale saves about <b>{inr(calc.wait.save)}</b> in tax (units become long-term).
+              Wait until <b>{fmtDate(calc.wait.date)}</b> and this sale saves about <b>{inr(calc.wait.save)}</b> in tax (units become long-term).
             </div>
           )}
           <Btn className="mt-4 w-full" disabled={busy} onClick={submit}>

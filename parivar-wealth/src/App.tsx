@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
-import { HashRouter, NavLink, Route, Routes } from 'react-router-dom'
+import { HashRouter, Link, NavLink, Route, Routes } from 'react-router-dom'
 import type { Session, SupabaseClient } from '@supabase/supabase-js'
+import { I, Icon } from './app/icons'
 import { AppProvider, useApp } from './app/state'
 import { Btn, Card, Field } from './app/ui'
 import { DemoStore } from './data/demo'
@@ -19,6 +20,8 @@ import Funds from './pages/settings/Funds'
 import Rules from './pages/settings/Rules'
 import Users from './pages/settings/Users'
 import Import from './pages/settings/Import'
+import Backup from './pages/settings/Backup'
+import { errText } from './data/store'
 import Activity from './pages/settings/Activity'
 import History from './pages/History'
 import Plan from './pages/Plan'
@@ -82,7 +85,7 @@ function DemoBoot({ onExit }: { onExit: () => void }) {
 function DemoBanner({ onExit }: { onExit: () => void }) {
   return (
     <div className="bg-amber-100 px-4 py-1.5 text-center text-xs text-amber-900">
-      Demo mode — data stays only in this browser.{' '}
+      Demo mode: data stays only in this browser.{' '}
       {readConfig() && (
         <button className="underline" onClick={onExit}>
           Switch to family app
@@ -147,7 +150,7 @@ function LiveBoot({ url, anon }: { url: string; anon: string }) {
   }, [sb])
   useEffect(() => {
     if (!session) return setMe(null)
-    store.currentUser().then(setMe).catch((e) => setErr(String(e.message ?? e)))
+    store.currentUser().then(setMe).catch((e) => setErr(errText(e)))
   }, [session, store])
 
   if (session === undefined) return <Splash />
@@ -159,7 +162,7 @@ function LiveBoot({ url, anon }: { url: string; anon: string }) {
       <div className="mx-auto max-w-md space-y-4 p-6 pt-16 text-center">
         <h1 className="text-xl font-semibold">Waiting for approval</h1>
         <p className="text-sm text-slate-600">
-          Hi {me.display_name}! Ask the family admin to open <b>More → Family logins</b> and give you access.
+          Hi {me.display_name}! Ask the family admin to open <b>More, then Family logins</b> and give you access.
         </p>
         <Btn variant="ghost" onClick={() => location.reload()}>
           Check again
@@ -234,34 +237,51 @@ function Login({ sb }: { sb: SupabaseClient }) {
 }
 
 const NAV = [
-  { to: '/', label: 'Home', icon: 'M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z' },
-  { to: '/holdings', label: 'Holdings', icon: 'M4 19V9m6 10V5m6 14v-7m4 7H2' },
-  { to: '/wealth', label: 'Wealth', icon: 'M3 21h18M5 21V10l7-5 7 5v11M9 21v-6h6v6' },
-  { to: '/invest', label: 'Invest', icon: 'M12 5v14M5 12h14' },
-  { to: '/tax', label: 'Tax tips', icon: 'M9 14l2 2 4-4M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6z' },
-  { to: '/more', label: 'More', icon: 'M5 12h.01M12 12h.01M19 12h.01' },
+  { to: '/', label: 'Home', icon: I.home },
+  { to: '/holdings', label: 'Holdings', icon: I.holdings },
+  { to: '/wealth', label: 'Wealth', icon: I.wealth },
+  { to: '/invest', label: 'Invest', icon: I.plus },
+  { to: '/tax', label: 'Tax tips', icon: I.shield },
+  { to: '/more', label: 'More', icon: I.more },
+]
+/** extra links that fit only on a wide screen */
+const SIDE = [
+  { to: '/sips', label: 'SIPs', icon: I.repeat },
+  { to: '/trends', label: 'Trends', icon: I.trend },
+  { to: '/fire', label: 'FIRE plan', icon: I.target },
+  { to: '/history', label: 'History', icon: I.history },
 ]
 
+const Brand = () => (
+  <span className="flex items-center gap-2.5 font-semibold text-white">
+    <img src="favicon.svg" className="h-7 w-7" alt="" /> Parivar Wealth
+  </span>
+)
+
 function Shell({ banner }: { banner?: React.ReactNode }) {
-  const { loading, error, d } = useApp()
+  const { loading, error, d, me } = useApp()
   const acts = d.advice.filter((a) => a.level === 'act' || a.level === 'warn').length
   return (
     <HashRouter>
       {banner}
-      <div className="mx-auto flex max-w-5xl">
-        <nav className="sticky top-0 hidden h-screen w-52 shrink-0 flex-col gap-1 border-r border-slate-200 p-4 md:flex">
-          <div className="mb-4 flex items-center gap-2 font-semibold">
-            <img src="favicon.svg" className="h-7 w-7" alt="" /> Parivar Wealth
-          </div>
-          {NAV.map((n) => (
-            <NavLink key={n.to} to={n.to} end={n.to === '/'} className={({ isActive }) => `flex items-center gap-3 rounded-lg px-3 py-2 text-sm ${isActive ? 'bg-teal-50 font-medium text-teal-800' : 'text-slate-700 hover:bg-slate-100'}`}>
+      <header className="sticky top-0 z-30 flex h-13 items-center justify-between bg-ink px-4 md:hidden">
+        <Link to="/"><Brand /></Link>
+        <span className="text-sm text-slate-300">{me.display_name}</span>
+      </header>
+      <div className="flex">
+        <nav aria-label="Main" className="sticky top-0 hidden h-screen w-56 shrink-0 flex-col gap-0.5 overflow-y-auto bg-ink p-3 md:flex">
+          <Link to="/" className="mb-5 px-2 pt-3"><Brand /></Link>
+          {[...NAV.slice(0, 5), ...SIDE, NAV[5]].map((n) => (
+            <NavLink key={n.to} to={n.to} end={n.to === '/'} className={({ isActive }) => `flex items-center gap-3 rounded-md px-3 py-2 text-sm ${isActive ? 'bg-white/12 font-medium text-white' : 'text-slate-300 hover:bg-white/6 hover:text-white'}`}>
               <Icon d={n.icon} />
               {n.label}
-              {n.to === '/tax' && acts > 0 && <span className="ml-auto rounded-full bg-amber-500 px-1.5 text-[10px] text-white">{acts}</span>}
+              {n.to === '/tax' && acts > 0 && <span className="num ml-auto rounded bg-amber-400 px-1.5 text-xs font-medium text-amber-950">{acts}</span>}
             </NavLink>
           ))}
+          <div className="mt-auto px-3 py-2 text-sm text-slate-400">{me.display_name}</div>
         </nav>
-        <main className="min-h-screen flex-1 px-4 pb-24 pt-4 md:px-8 md:pb-10">
+        <main className="min-h-screen min-w-0 flex-1 px-4 pb-24 pt-5 md:px-8 md:pb-10 md:pt-8">
+          <div className="mx-auto max-w-4xl">
           {error && <div className="mb-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-800">Problem loading data: {error}</div>}
           {loading ? (
             <div className="p-10 text-center text-slate-500">Loading…</div>
@@ -289,17 +309,19 @@ function Shell({ banner }: { banner?: React.ReactNode }) {
               <Route path="/more/rules" element={<Rules />} />
               <Route path="/more/users" element={<Users />} />
               <Route path="/more/import" element={<Import />} />
+              <Route path="/more/backup" element={<Backup />} />
               <Route path="/more/activity" element={<Activity />} />
             </Routes>
           )}
+          </div>
         </main>
       </div>
       <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] md:hidden">
         {NAV.map((n) => (
-          <NavLink key={n.to} to={n.to} end={n.to === '/'} className={({ isActive }) => `relative flex flex-col items-center gap-0.5 py-2 text-[11px] ${isActive ? 'text-teal-700' : 'text-slate-500'}`}>
+          <NavLink key={n.to} to={n.to} end={n.to === '/'} className={({ isActive }) => `relative flex flex-col items-center gap-0.5 py-2 text-[11px] ${isActive ? 'font-medium text-teal-700' : 'text-slate-600'}`}>
             <Icon d={n.icon} />
             {n.label}
-            {n.to === '/tax' && acts > 0 && <span className="absolute right-2 top-1 rounded-full bg-amber-500 px-1.5 text-[10px] text-white">{acts}</span>}
+            {n.to === '/tax' && acts > 0 && <span className="absolute right-2 top-1 rounded bg-amber-400 px-1 text-[10px] font-medium text-amber-950">{acts}</span>}
           </NavLink>
         ))}
       </nav>
@@ -307,8 +329,3 @@ function Shell({ banner }: { banner?: React.ReactNode }) {
   )
 }
 
-const Icon = ({ d }: { d: string }) => (
-  <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-    <path d={d} />
-  </svg>
-)

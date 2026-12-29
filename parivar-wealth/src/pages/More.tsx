@@ -1,45 +1,63 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { I, Icon } from '../app/icons'
 import { useApp } from '../app/state'
 import { Badge, Card, Page } from '../app/ui'
 
 export default function More() {
   const { me, can, store } = useApp()
-  const items: [string, string, string, boolean][] = [
-    ['/more/family', 'Family members', 'Names, yearly income, clubbing — used for tax tips', true],
-    ['/more/funds', 'Funds & stocks', 'Category, tax type, keep or exit, exit load', true],
-    ['/fire', 'FIRE plan', 'Your number, when you can retire, monthly investing needed', true],
-    ['/trends', 'Trends', 'Charts: value over time, monthly investing, SIP growth', true],
-    ['/more/metals', 'Gold & silver rates', 'IBJA rates used to value gold and silver', true],
-    ['/plan', 'Invest new money', 'Questions → where to put it, which account', can('add')],
-    ['/sips', 'SIPs', 'Pause, edit or stop monthly SIPs', true],
-    ['/history', 'History', 'All entries and profit booked per year', true],
-    ['/more/import', 'Import Excel', 'Load your existing tracker', can('settings')],
-    ['/more/rules', 'Tax rules', 'Rates & limits — update after every Budget', true],
-    ['/more/users', 'Family logins & permissions', 'Who can see, add, withdraw, delete', me.role === 'admin'],
-    ['/more/activity', 'Activity log', 'Who changed what, when', me.role === 'admin'],
+  const groups: [string, [string, string, string, string, boolean][]][] = [
+    ['Your data', [
+      ['/more/import', I.upload, 'Update from Excel', 'Upload your tracker; only new entries are added', can('settings')],
+      ['/more/backup', I.backup, 'Backup & restore', 'Save everything to one file, or bring it back', me.role === 'admin'],
+      ['/history', I.history, 'History', 'All entries and profit booked per year', true],
+      ['/more/activity', I.list, 'Activity log', 'Who changed what, and when', me.role === 'admin'],
+    ]],
+    ['Plan', [
+      ['/sips', I.repeat, 'SIPs', 'Edit, pause or stop monthly SIPs', true],
+      ['/plan', I.plus, 'Invest new money', 'A few questions, then where to put it', can('add')],
+      ['/fire', I.target, 'FIRE plan', 'Your number and when you can retire', true],
+      ['/trends', I.trend, 'Trends', 'Value over time and SIP growth', true],
+    ]],
+    ['Settings', [
+      ['/more/family', I.people, 'Family members', 'Names, yearly income and tax regime', true],
+      ['/more/funds', I.holdings, 'Funds & stocks', 'Category, tax type, keep or exit', true],
+      ['/more/metals', I.coin, 'Gold & silver rates', 'Used to value gold and silver', true],
+      ['/more/rules', I.rules, 'Tax rules', 'Rates and limits; update after every Budget', true],
+      ['/more/users', I.key, 'Family logins', 'Who can see, add, withdraw and delete', me.role === 'admin'],
+    ]],
   ]
   return (
     <Page title="More">
       <Card>
-        <div className="text-sm">
-          Signed in as <b>{me.display_name}</b> <Badge tone="teal">{me.role}</Badge> {store.mode === 'demo' && <Badge tone="amber">demo</Badge>}
+        <div className="flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="font-medium">{me.display_name}</div>
+            <div className="truncate text-sm text-slate-500">{me.email}</div>
+          </div>
+          <Badge tone={store.mode === 'demo' ? 'amber' : 'teal'}>{store.mode === 'demo' ? 'Demo' : me.role === 'admin' ? 'Admin' : 'Member'}</Badge>
         </div>
-        <div className="mt-1 text-xs text-slate-500">{me.email}</div>
       </Card>
-      <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
-        {items
-          .filter((i) => i[3])
-          .map(([to, t, s]) => (
-            <Link key={to} to={to} className="block p-3 hover:bg-slate-50">
-              <div className="text-sm font-medium">{t}</div>
-              <div className="text-xs text-slate-500">{s}</div>
-            </Link>
-          ))}
-      </div>
+      {groups.map(([g, items]) => (
+        <section key={g}>
+          <h2 className="mb-2 text-[15px] font-semibold text-ink">{g}</h2>
+          <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
+            {items.filter((i) => i[4]).map(([to, icon, t, sub]) => (
+              <Link key={to} to={to} className="flex items-center gap-3 p-3.5 hover:bg-slate-50">
+                <Icon d={icon} className="h-5 w-5 shrink-0 text-teal-700" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-medium">{t}</span>
+                  <span className="block text-xs text-slate-500">{sub}</span>
+                </span>
+                <Icon d={I.chevron} className="h-4 w-4 text-slate-400" />
+              </Link>
+            ))}
+          </div>
+        </section>
+      ))}
       {store.mode === 'live' && <PriceStatus />}
       <Card title="Install on your phone">
-        <p className="text-sm text-slate-600">Open this page in Chrome on Android → ⋮ menu → <b>Add to Home screen</b> / <b>Install app</b>. It opens like a normal app.</p>
+        <p className="text-sm text-slate-600">Open this page in Chrome on Android, tap the three-dot menu, then <b>Add to Home screen</b> or <b>Install app</b>. It opens like a normal app.</p>
       </Card>
       <div className="flex gap-4 text-sm">
         {store.mode === 'live' && (

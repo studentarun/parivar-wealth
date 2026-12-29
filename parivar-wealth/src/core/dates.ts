@@ -60,22 +60,34 @@ export function fmtDate(d: string | null | undefined): string {
   return `${day} ${mon} ${y}`
 }
 
-/** Excel serial or JS Date or string → YYYY-MM-DD */
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+
+/** Build a date only if it really exists (no 31 Feb, no month 25) and is in a sensible range. */
+function safeDate(y: number, m: number, d: number): string | null {
+  if (y < 100) y += 2000
+  if (!(y >= 1950 && y <= 2100) || !(m >= 1 && m <= 12) || !(d >= 1 && d <= daysInMonth(y, m))) return null
+  return `${y}-${pad(m)}-${pad(d)}`
+}
+
+/** Excel serial, JS Date or text → YYYY-MM-DD. Returns null (never a broken date) if it can't be read. */
 export function toISODate(v: unknown): string | null {
   if (v == null || v === '') return null
-  if (v instanceof Date) return `${v.getFullYear()}-${pad(v.getMonth() + 1)}-${pad(v.getDate())}`
-  if (typeof v === 'number') {
-    const t = new Date(Math.round((v - 25569) * 86400000))
-    return t.toISOString().slice(0, 10)
-  }
+  if (v instanceof Date) return safeDate(v.getFullYear(), v.getMonth() + 1, v.getDate())
   const s = String(v).trim()
-  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10)
-  const m = s.match(/^(\d{1,2})[-/ ]([A-Za-z]{3})[-/ ](\d{4})$/)
-  if (m) {
-    const mi = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(m[2].toLowerCase())
-    if (mi >= 0) return `${m[3]}-${pad(mi + 1)}-${pad(Number(m[1]))}`
+  if (typeof v === 'number' || /^\d{5}(\.\d+)?$/.test(s)) {
+    const n = Number(s)
+    if (!(n > 18264 && n < 73415)) return null // 1950 … 2100
+    return new Date(Math.floor(n - 25569 + 1e-6) * 86400000).toISOString().slice(0, 10)
   }
-  const m2 = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/)
-  if (m2) return `${m2[3]}-${pad(Number(m2[2]))}-${pad(Number(m2[1]))}`
+  const iso = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/)
+  if (iso) return safeDate(Number(iso[1]), Number(iso[2]), Number(iso[3]))
+  const m = s.match(/^(\d{1,2})[-/. ]\s*([A-Za-z]{3,9})\.?,?[-/. ]\s*(\d{4}|\d{2})\b/)
+  if (m) return safeDate(Number(m[3]), MONTHS.indexOf(m[2].slice(0, 3).toLowerCase()) + 1, Number(m[1]))
+  const m2 = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4}|\d{2})\b/)
+  if (m2) {
+    // Indian order (day/month) first; month/day only when day/month is impossible
+    const [a, b, y] = [Number(m2[1]), Number(m2[2]), Number(m2[3])]
+    return safeDate(y, b, a) ?? safeDate(y, a, b)
+  }
   return null
 }

@@ -5,14 +5,14 @@ import { Badge, Btn, Card, Field, Gain, inr, Page, ShareBar, units } from '../ap
 import type { Advice } from '../core/advice'
 import { fmtDate, fyEnd, fyLabel } from '../core/dates'
 
-const TONE = { act: 'border-l-teal-600', warn: 'border-l-amber-500', info: 'border-l-sky-400', good: 'border-l-emerald-500' }
+const TONE = { act: 'border-l-teal-700', warn: 'border-l-amber-500', info: 'border-l-sky-400', good: 'border-l-emerald-500' }
 const TAG = { act: ['Do this', 'teal'], warn: ['Careful', 'amber'], info: ['Good to know', 'blue'], good: ['All good', 'green'] } as const
 
 export function AdviceCard({ a, compact }: { a: Advice; compact?: boolean }) {
   const { holderName } = useApp()
   const [open, setOpen] = useState(false)
   return (
-    <div className={`rounded-lg border border-slate-200 border-l-4 bg-white p-3 ${TONE[a.level]}`}>
+    <div className={`rounded-lg border border-slate-200 border-l-[3px] bg-white p-3.5 ${TONE[a.level]}`}>
       <div className="flex items-start justify-between gap-2">
         <div className="text-sm font-medium">{a.title}</div>
         <Badge tone={TAG[a.level][1]}>{TAG[a.level][0]}</Badge>

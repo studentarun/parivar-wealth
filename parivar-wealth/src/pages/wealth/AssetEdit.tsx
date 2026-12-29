@@ -1,10 +1,13 @@
 import { useMemo, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useApp } from '../../app/state'
+import { NumInput, NumText } from '../../app/num'
 import { Btn, Card, Field, inr, Page } from '../../app/ui'
+import { AssetIcon } from '../../app/icons'
 import { parseMapLink } from '../../app/photo'
 import { ASSET_TYPES, valueAsset, type Asset, type AssetType } from '../../core/assets'
 import { FIELDS, NOMINEE_FIELD, SHARE_FIELD, type FieldDef } from './fields'
+import { errText } from '../../data/store'
 
 export default function AssetEdit() {
   const { id } = useParams()
@@ -44,7 +47,7 @@ export default function AssetEdit() {
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {ASSET_TYPES.map((t) => (
             <button key={t.v} onClick={() => setType(t.v)} className="rounded-xl border border-slate-200 bg-white p-3 text-left hover:border-teal-400">
-              <div className="text-2xl">{t.icon}</div>
+              <AssetIcon type={t.v} className="h-6 w-6 text-teal-700" />
               <div className="mt-1 text-sm font-medium">{t.label}</div>
               <div className="text-xs text-slate-500">{t.hint}</div>
             </button>
@@ -56,7 +59,7 @@ export default function AssetEdit() {
   const meta = ASSET_TYPES.find((t) => t.v === type)!
   const draft: Asset = { id: 'draft', holder_id: holder || null, type, name, details: withDefaults, value_override: override === '' ? null : Number(override), active: true }
   const v = valueAsset(draft, d.today, db.metal)
-  const set = (k: string, val: string, kind: FieldDef['kind']) => setDetails({ ...withDefaults, [k]: kind === 'number' ? (val === '' ? null : Number(val.replace(/[^\d.]/g, ''))) : val })
+  const set = (k: string, val: string | number | null) => setDetails({ ...withDefaults, [k]: val })
 
   const useMyLocation = () =>
     navigator.geolocation?.getCurrentPosition(
@@ -76,7 +79,7 @@ export default function AssetEdit() {
       await reload()
       nav(`/wealth/${newId}`, { replace: true })
     } catch (e) {
-      alert('Could not save: ' + (e instanceof Error ? e.message : String(e)))
+      alert('Could not save: ' + errText(e))
     } finally {
       setBusy(false)
     }
@@ -104,20 +107,17 @@ export default function AssetEdit() {
             .map((f) => (
               <Field key={f.k} label={f.label} hint={f.hint}>
                 {f.kind === 'select' ? (
-                  <select value={String(withDefaults[f.k] ?? '')} onChange={(e) => set(f.k, e.target.value, f.kind)}>
+                  <select value={String(withDefaults[f.k] ?? '')} onChange={(e) => set(f.k, e.target.value)}>
                     {f.options!.map((o) => (
                       <option key={o.v} value={o.v}>
                         {o.label}
                       </option>
                     ))}
                   </select>
+                ) : f.kind === 'number' ? (
+                  <NumInput int={f.k === 'built_year'} value={withDefaults[f.k] == null || withDefaults[f.k] === '' ? null : Number(withDefaults[f.k])} onChange={(v) => set(f.k, v)} />
                 ) : (
-                  <input
-                    type={f.kind === 'date' ? 'date' : 'text'}
-                    inputMode={f.kind === 'number' ? 'decimal' : undefined}
-                    value={withDefaults[f.k] == null ? '' : String(withDefaults[f.k])}
-                    onChange={(e) => set(f.k, e.target.value, f.kind)}
-                  />
+                  <input type={f.kind === 'date' ? 'date' : 'text'} value={withDefaults[f.k] == null ? '' : String(withDefaults[f.k])} onChange={(e) => set(f.k, e.target.value)} />
                 )}
               </Field>
             ))}
@@ -128,7 +128,7 @@ export default function AssetEdit() {
             <div className="mb-2 text-xs font-semibold text-slate-600">Location on map</div>
             <div className="flex flex-wrap items-center gap-2">
               <Btn small variant="soft" onClick={useMyLocation}>
-                📍 I'm here — use my location
+                Use my current location
               </Btn>
               <span className="text-xs text-slate-500">or paste a Google Maps link:</span>
             </div>
@@ -161,7 +161,7 @@ export default function AssetEdit() {
           <summary className="cursor-pointer text-slate-600">More: notes, manual value</summary>
           <div className="mt-2 grid gap-3 sm:grid-cols-2">
             <Field label="I know the value — use this instead (₹)" hint={type === 'loan' ? 'Enter as a positive number' : 'Leave empty to let the app calculate'}>
-              <input inputMode="decimal" value={override} onChange={(e) => setOverride(e.target.value.replace(/[^\d.]/g, ''))} />
+              <NumText value={override} onChange={setOverride} />
             </Field>
             <Field label="Notes">
               <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Locker no., documents kept where, khasra no.…" />
@@ -185,7 +185,7 @@ export default function AssetEdit() {
         )}
         {v.alerts.map((al) => (
           <div key={al.text} className="mt-2 text-xs text-amber-800">
-            ⚠ {al.text}
+            {al.text}
           </div>
         ))}
         <Btn className="mt-4 w-full" disabled={busy} onClick={save}>

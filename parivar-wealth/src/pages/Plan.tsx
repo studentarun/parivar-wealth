@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useApp } from '../app/state'
+import { NumInput } from '../app/num'
 import { Badge, Btn, Card, inr, Page } from '../app/ui'
 import { planInvestment, type PlanAnswers, type PlanCat } from '../core/planner'
 
@@ -70,7 +71,7 @@ export default function Plan() {
             ]}
           />
           <label className="mt-4 block text-xs font-medium text-slate-600">{a.mode === 'sip' ? 'Amount per month (₹)' : 'Total amount (₹)'}</label>
-          <input inputMode="numeric" value={a.amount || ''} onChange={(e) => set({ amount: Number(e.target.value.replace(/[^\d]/g, '')) })} placeholder={a.mode === 'sip' ? 'e.g. 20000' : 'e.g. 300000'} />
+          <NumInput value={a.amount || null} onChange={(v) => set({ amount: v ?? 0 })} placeholder={a.mode === 'sip' ? 'e.g. 20000' : 'e.g. 300000'} />
           <label className="mt-3 flex items-center gap-2 text-sm">
             <input type="checkbox" className="w-auto" checked={a.emergencyReady} onChange={(e) => set({ emergencyReady: e.target.checked })} /> 6 months of expenses are already kept aside for emergencies
           </label>
@@ -178,7 +179,7 @@ export default function Plan() {
           </Card>
           {result.warnings.map((w) => (
             <div key={w} className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">
-              ⚠ {w}
+              {w}
             </div>
           ))}
           <div className="space-y-2">
@@ -196,7 +197,7 @@ export default function Plan() {
                   <div className="num text-lg font-semibold">{inr(r.amount)}</div>
                 </div>
                 <p className="mt-1 text-xs text-slate-600">{r.reason}</p>
-                <p className="mt-1 text-[11px] text-slate-500">🧾 {r.taxNote}</p>
+                <p className="mt-1 text-[11px] text-slate-500">{r.taxNote}</p>
                 {r.category !== 'Stocks' && (
                   <Link
                     to={

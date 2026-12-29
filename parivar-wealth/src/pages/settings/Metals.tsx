@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useApp } from '../../app/state'
-import { Btn, Card, Field, inr, Page } from '../../app/ui'
+import { NumText } from '../../app/num'
+import { Btn, Card, Field, inr, inrx, Page } from '../../app/ui'
 import { fmtDate } from '../../core/dates'
 import type { MetalRates } from '../../core/assets'
 
@@ -24,7 +25,7 @@ export default function Metals() {
               Gold 24K (999): <b className="num">{inr(m.gold24)}/g</b> · 22K ≈ <b className="num">{inr(m.gold24 * (0.916 / 0.999))}/g</b>
             </div>
             <div>
-              Silver 999: <b className="num">{inr(m.silver)}/g</b> ({inr(m.silver * 1000)}/kg)
+              Silver 999: <b className="num">{inrx(m.silver)}/g</b> ({inr(m.silver * 1000)}/kg)
             </div>
             <div className="mt-1 text-xs text-slate-500">
               {m.source === 'IBJA' ? 'From IBJA (India Bullion & Jewellers Association), updated nightly' : 'Entered manually'} · {fmtDate(m.date)}
@@ -38,10 +39,10 @@ export default function Metals() {
         <Card title="Enter rates manually">
           <div className="grid grid-cols-2 gap-3">
             <Field label="Gold 24K (₹ per gram)">
-              <input inputMode="decimal" value={gold} onChange={(e) => setGold(e.target.value)} />
+              <NumText value={gold} onChange={setGold} />
             </Field>
             <Field label="Silver 999 (₹ per gram)">
-              <input inputMode="decimal" value={silver} onChange={(e) => setSilver(e.target.value)} />
+              <NumText value={silver} onChange={setSilver} />
             </Field>
           </div>
           <Btn className="mt-3" disabled={!Number(gold)} onClick={save}>

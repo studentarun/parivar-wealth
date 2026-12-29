@@ -1,6 +1,6 @@
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useApp } from '../app/state'
-import { Badge, Btn, Card, Gain, inr, Page, pct, Stat, units } from '../app/ui'
+import { Badge, Btn, Card, Gain, inr, inrx, Page, pct, Stat, units } from '../app/ui'
 import { daysBetween, fmtDate } from '../core/dates'
 import { ltDate, unlockDate } from '../core/lots'
 
@@ -62,11 +62,11 @@ export default function HoldingDetail() {
       )}
 
       {sips.length > 0 && (
-        <Card title="SIPs" right={<Link className="text-sm text-teal-700" to="/sips">Manage →</Link>}>
+        <Card title="SIPs" right={<Link className="text-sm text-teal-700" to="/sips">Manage</Link>}>
           {sips.map((s) => (
             <div key={s.id} className="flex justify-between text-sm">
               <span>
-                {inr(s.amount)} on day {s.day} every month
+                {inrx(s.amount)} on day {s.day} every month
               </span>
               <Badge tone={s.active ? 'green' : 'slate'}>{s.active ? 'Running' : 'Paused'}</Badge>
             </div>
@@ -136,7 +136,7 @@ export default function HoldingDetail() {
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <span className="num">{inr(t.amount ?? (t.units ?? 0) * (t.price ?? 0))}</span>
+                <span className="num">{inrx(t.amount ?? (t.units ?? 0) * (t.price ?? 0))}</span>
                 {can('delete') && (
                   <button className="text-xs text-rose-600" onClick={() => del(t.id)}>
                     Delete

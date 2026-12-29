@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useApp } from '../../app/state'
+import { NumInput } from '../../app/num'
 import { Btn, Card, Field, Page } from '../../app/ui'
 import { DEFAULT_RULES } from '../../core/rules'
 import type { TaxRules } from '../../core/types'
@@ -52,7 +53,7 @@ export default function Rules() {
           </Field>
           {FIELDS.map(([k, label]) => (
             <Field key={k} label={label}>
-              <input disabled={!edit} inputMode="decimal" value={String(r[k])} onChange={(e) => setR({ ...r, [k]: Number(e.target.value) })} />
+              <NumInput disabled={!edit} int={/_months$|_days$/.test(k)} value={r[k] as number} onChange={(v) => setR({ ...r, [k]: v ?? 0 })} />
             </Field>
           ))}
           <Field label="Specified-fund window (intl FoF bought in this period → always slab rate)">

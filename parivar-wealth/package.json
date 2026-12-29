@@ -10,6 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource/ibm-plex-sans": "^6.0.1",
     "@supabase/supabase-js": "^2.119.2",
     "fflate": "^0.8.3",
     "react": "^19.3.1",

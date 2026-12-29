@@ -42,7 +42,33 @@ export interface Store {
   reset?(): Promise<void>
   /** demo only: seed the AMFI scheme list from an Excel sheet */
   seedSchemes?(rows: SchemeRow[]): Promise<void>
-  addPrices?(rows: PricePoint[]): Promise<void>
+  /** onlyNew: never overwrite a price that is already there */
+  addPrices(rows: PricePoint[], onlyNew?: boolean): Promise<void>
+  // ── backup / restore / incremental upload ──
+  /** insert rows that carry their own id. ignore = leave existing rows alone, otherwise overwrite them */
+  upsert(table: Table, rows: object[], ignore?: boolean): Promise<void>
+  removeMany(table: Table, ids: string[]): Promise<void>
+  allSettings(): Promise<Record<string, unknown>>
+  /** photo as a data: URL, for the backup file */
+  photoData(path: string): Promise<string>
+  /** put a backed-up photo back; returns the path to store on the asset */
+  putPhoto(path: string, blob: Blob): Promise<string>
+}
+
+/** Readable text for any error (database errors are plain objects, not Error instances). */
+export function errText(e: unknown): string {
+  if (typeof e === 'string') return e
+  const x = e as { message?: string; details?: string; hint?: string; code?: string } | null
+  let m = x?.message || ''
+  if (!m && e instanceof Event) return 'the file could not be read'
+  if (!m) return 'something unexpected went wrong. Check your internet connection and try again'
+  if (/failed to fetch|networkerror|load failed/i.test(m)) return 'no connection to the database. Check your internet and try again'
+  if (/dynamically imported module|importing a module/i.test(m)) return 'the app was updated while this page was open. Reload the page and try again'
+  if (x?.code === '42501' || /row-level security/i.test(m)) return "your login doesn't have permission for this. Ask the family admin"
+  if (/bucket not found/i.test(m)) return 'photo storage is not set up in Supabase. Run supabase/migrate-003-storage.sql in the SQL Editor once'
+  if (/jwt expired/i.test(m)) return 'your login has expired. Sign in again'
+  if (x?.details && !m.includes(x.details)) m += ` (${x.details})`
+  return m
 }
 
 export const ALL_PERMS: Perms = { add: true, withdraw: true, delete: true, settings: true, holders: [] }

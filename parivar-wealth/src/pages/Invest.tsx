@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useApp } from '../app/state'
+import { NumText } from '../app/num'
 import { Badge, Btn, Card, Chips, Field, Page } from '../app/ui'
 import { defaultExitLoad, guessCategory, guessKind, guessTaxClass } from '../core/classify'
 import { addDays, addMonths, fmtDate, monthDate, nowISTHour } from '../core/dates'
 import { unitsFor } from '../core/sip'
 import { priceKey, type Instrument, type Kind } from '../core/types'
+import { errText } from '../data/store'
 
 type Pick = { existing?: Instrument; kind: Kind; code: string; name: string; hint?: string; px?: { date: string; price: number } }
 
@@ -27,6 +29,7 @@ export default function Invest() {
   const [after, setAfter] = useState(nowISTHour() >= 15)
   const [day, setDay] = useState(String(Math.min(28, Number(d.today.slice(8)))))
   const [charges, setCharges] = useState('')
+  const [since, setSince] = useState('')
   const [busy, setBusy] = useState(false)
 
   const inst = pick?.existing
@@ -100,11 +103,13 @@ export default function Invest() {
       if (store.mode === 'demo' && pick.px && !d.book.latest(priceKey(i))) await store.addPrices?.([{ key: priceKey(i), ...pick.px }])
       if (mode === 'sip') {
         const amt = Number(amount)
-        const dd = Number(day)
+        const dd = Math.max(1, Math.min(28, Number(day) || 1))
         let start = monthDate(Number(d.today.slice(0, 4)), Number(d.today.slice(5, 7)), dd)
         if (start <= d.today) start = addMonths(start, 1)
+        const past = since && since < start
+        if (past) start = since
         await store.insert('sips', [{ holder_id: holder, instrument_id: i.id, amount: amt, day: dd, start_date: start, active: true, last_run_date: null, ...(i.kind !== 'MF' ? { charges: Number(charges) || 0 } : {}) }])
-        toast(`SIP started — first instalment ${fmtDate(start)}`)
+        toast(past ? 'SIP saved. Past instalments are added as soon as their prices are loaded (tonight at the latest)' : `SIP started. First instalment ${fmtDate(start)}`)
       } else if (isMF) {
         const amt = Number(amount)
         const eff = after ? addDays(date, 1) : date
@@ -122,13 +127,13 @@ export default function Invest() {
       } else {
         const n = Math.floor(Number(qty))
         const price = Number(px)
-        await store.insert('txns', [{ holder_id: holder, instrument_id: i.id, date, type: 'BUY', units: n, price, amount: n * price, status: 'done', source: 'manual' }])
+        await store.insert('txns', [{ holder_id: holder, instrument_id: i.id, date, type: 'BUY', units: n, price, amount: Math.round(n * price * 100) / 100, status: 'done', source: 'manual' }])
         toast(`Bought ${n} × ${i.code} @ ₹${price}`)
       }
       await reload()
       nav(`/h/${holder}/${i.id}`)
     } catch (e) {
-      alert('Could not save: ' + (e instanceof Error ? e.message : String(e)))
+      alert('Could not save: ' + errText(e))
     } finally {
       setBusy(false)
     }
@@ -140,7 +145,7 @@ export default function Invest() {
   return (
     <Page title="Invest">
       <Link to="/plan" className="block rounded-xl border border-teal-200 bg-teal-50 p-3 text-sm text-teal-900 hover:bg-teal-100">
-        💡 <b>Not sure where to put new money?</b> Answer 5 quick questions and get a split based on your current holdings →
+        <b>Not sure where to put new money?</b> Answer 5 quick questions and get a split based on your current holdings.
       </Link>
       <Card>
         <div className="space-y-4">
@@ -199,7 +204,7 @@ export default function Invest() {
           {pick && mode === 'once' && isMF && (
             <>
               <Field label="Amount (₹)" hint={preview != null ? `≈ ${preview} units at last NAV (after 0.005% stamp duty)` : undefined}>
-                <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+                <NumText value={amount} onChange={setAmount} />
               </Field>
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Order date">
@@ -217,10 +222,10 @@ export default function Invest() {
           {pick && mode === 'once' && !isMF && (
             <div className="grid grid-cols-3 gap-3">
               <Field label="Quantity">
-                <input inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} />
+                <NumText int value={qty} onChange={setQty} />
               </Field>
               <Field label="Price you paid (₹)">
-                <input inputMode="decimal" value={px} onChange={(e) => setPx(e.target.value)} />
+                <NumText value={px} onChange={setPx} />
               </Field>
               <Field label="Date">
                 <input type="date" value={date} max={d.today} onChange={(e) => setDate(e.target.value)} />
@@ -233,19 +238,24 @@ export default function Invest() {
               The app buys as many whole units as fit in the amount, after keeping aside the charges below.
               <div className="mt-2 w-40">
                 <Field label="Keep aside for charges (₹)">
-                  <input inputMode="decimal" value={charges} onChange={(e) => setCharges(e.target.value)} placeholder="e.g. 60" />
+                  <NumText value={charges} onChange={setCharges} placeholder="e.g. 60" />
                 </Field>
               </div>
             </div>
           )}
           {pick && mode === 'sip' && (
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
               <Field label="Monthly amount (₹)">
-                <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+                <NumText value={amount} onChange={setAmount} />
               </Field>
               <Field label="SIP date (day of month)" hint="Holiday? Next working day's price is used.">
-                <input inputMode="numeric" value={day} onChange={(e) => setDay(String(Math.max(1, Math.min(28, Number(e.target.value) || 1))))} />
+                <NumText int value={day} onChange={setDay} onBlur={() => setDay(String(Math.max(1, Math.min(28, Number(day) || 1))))} />
               </Field>
+              <div className="col-span-2 sm:col-span-1">
+                <Field label="Already running since (optional)" hint="Missed instalments from this date are filled in. Ones you already entered are not repeated.">
+                  <input type="date" value={since} max={d.today} onChange={(e) => setSince(e.target.value)} />
+                </Field>
+              </div>
             </div>
           )}
           <Btn className="w-full" disabled={!valid || busy} onClick={submit}>

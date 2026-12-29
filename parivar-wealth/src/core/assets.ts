@@ -17,21 +17,21 @@ export type AssetType =
   | 'vehicle'
   | 'other'
 
-export const ASSET_TYPES: { v: AssetType; label: string; icon: string; hint: string }[] = [
-  { v: 'fd', label: 'Fixed deposit', icon: '🏦', hint: 'Bank / post-office FD, RD' },
-  { v: 'gold', label: 'Gold', icon: '🪙', hint: 'Jewellery, coins, bars' },
-  { v: 'silver', label: 'Silver', icon: '🥈', hint: 'Utensils, coins, bars' },
-  { v: 'diamond', label: 'Diamond / gems', icon: '💎', hint: 'Value you enter' },
-  { v: 'property', label: 'Property / land', icon: '🏡', hint: 'House, flat, plot, farm land' },
-  { v: 'epf', label: 'EPF / VPF', icon: '🧾', hint: 'Provident fund balance' },
-  { v: 'ppf', label: 'PPF / SSY', icon: '📗', hint: 'Public provident fund' },
-  { v: 'nps', label: 'NPS', icon: '🧓', hint: 'National Pension System' },
-  { v: 'sgb', label: 'Sovereign gold bond', icon: '📜', hint: 'Grams of SGB held' },
-  { v: 'cash', label: 'Cash / savings', icon: '💵', hint: 'Bank balance, emergency fund' },
-  { v: 'insurance', label: 'Insurance policy', icon: '🛡️', hint: 'Term, health, LIC — renewals' },
-  { v: 'vehicle', label: 'Vehicle', icon: '🚗', hint: 'Car / bike (loses value yearly)' },
-  { v: 'loan', label: 'Loan (owed)', icon: '📉', hint: 'Home / car / personal loan' },
-  { v: 'other', label: 'Other', icon: '📦', hint: 'Anything else' },
+export const ASSET_TYPES: { v: AssetType; label: string; /** SVG path, 24×24 */ icon: string; hint: string }[] = [
+  { v: 'fd', label: 'Fixed deposit', icon: 'M3 21h18M4 10h16L12 4zM6 10v8M10 10v8M14 10v8M18 10v8', hint: 'Bank / post-office FD, RD' },
+  { v: 'gold', label: 'Gold', icon: 'M4 17l2-7h5l2 7zM12 17l1.5-6h4L20 17zM8 10l1.5-5h5l1 4', hint: 'Jewellery, coins, bars' },
+  { v: 'silver', label: 'Silver', icon: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 17a5 5 0 100-10 5 5 0 000 10z', hint: 'Utensils, coins, bars' },
+  { v: 'diamond', label: 'Diamond / gems', icon: 'M6 4h12l3 5-9 11L3 9zM3 9h18M9 9l3 11 3-11', hint: 'Value you enter' },
+  { v: 'property', label: 'Property / land', icon: 'M3 11l9-7 9 7M5 10v10h14V10M10 20v-6h4v6', hint: 'House, flat, plot, farm land' },
+  { v: 'epf', label: 'EPF / VPF', icon: 'M4 7h16v13H4zM9 7V4h6v3M4 12h16', hint: 'Provident fund balance' },
+  { v: 'ppf', label: 'PPF / SSY', icon: 'M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2zM5 18a2 2 0 012-2h12', hint: 'Public provident fund' },
+  { v: 'nps', label: 'NPS', icon: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l3 2', hint: 'National Pension System' },
+  { v: 'sgb', label: 'Sovereign gold bond', icon: 'M6 3h12v14H6zM9 7h6M9 11h6M10 17v4l2-1 2 1v-4', hint: 'Grams of SGB held' },
+  { v: 'cash', label: 'Cash / savings', icon: 'M3 6h18v12H3zM12 15a3 3 0 100-6 3 3 0 000 6zM6 9v.01M18 15v.01', hint: 'Bank balance, emergency fund' },
+  { v: 'insurance', label: 'Insurance policy', icon: 'M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6z', hint: 'Term, health, LIC — renewals' },
+  { v: 'vehicle', label: 'Vehicle', icon: 'M4 16v-4l2-5h12l2 5v4zM4 12h16M7 16v2M17 16v2', hint: 'Car / bike (loses value yearly)' },
+  { v: 'loan', label: 'Loan (owed)', icon: 'M3 7l6 6 4-4 8 8M15 17h6v-6', hint: 'Home / car / personal loan' },
+  { v: 'other', label: 'Other', icon: 'M3 8l9-5 9 5v8l-9 5-9-5zM3 8l9 5 9-5M12 13v8', hint: 'Anything else' },
 ]
 
 export interface Asset {

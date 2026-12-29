@@ -1,9 +1,11 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useApp } from '../../app/state'
+import { NumInput } from '../../app/num'
 import { Badge, Btn, Card, Field, inr, Page } from '../../app/ui'
 import { taxableIncome } from '../../core/income'
 import type { AgeGroup, Holder, IncomeSources } from '../../core/types'
+import { errText } from '../../data/store'
 
 export default function Family() {
   const { db, can, store, reload, toast } = useApp()
@@ -63,7 +65,7 @@ export default function Family() {
               toast('Saved')
               reload()
             } catch (e) {
-              alert('Could not save: ' + (e instanceof Error ? e.message : String(e)))
+              alert('Could not save: ' + errText(e))
             }
           }}
           onMerge={(to) => merge(h, to)}
@@ -121,9 +123,9 @@ function HolderCard({
   const [age, setAge] = useState<AgeGroup>(h.age_group ?? 'below60')
   const [src, setSrc] = useState<IncomeSources>(h.income ?? {})
   const [override, setOverride] = useState(!!h.income_override)
-  const [inc, setInc] = useState(String(h.other_income ?? 0))
+  const [inc, setInc] = useState<number | null>(h.other_income ?? 0)
   const calc = taxableIncome(src, { regime, age_group: age }, rules)
-  const taxable = override ? Number(inc) || 0 : calc.taxable
+  const taxable = override ? (inc ?? 0) : calc.taxable
   const [club, setClub] = useState(h.clubbed_with ?? '')
   const [email, setEmail] = useState(h.email ?? '')
   const [mergeTo, setMergeTo] = useState('')
@@ -137,7 +139,7 @@ function HolderCard({
     age !== (h.age_group ?? 'below60') ||
     override !== !!h.income_override ||
     JSON.stringify(src) !== JSON.stringify(h.income ?? {})
-  const setS = (k: keyof IncomeSources, v: string) => setSrc({ ...src, [k]: Number(v.replace(/[^\d]/g, '')) || 0 })
+  const setS = (k: keyof IncomeSources, v: number | null) => setSrc({ ...src, [k]: v ?? 0 })
   const others = all.filter((x) => x.id !== h.id)
   return (
     <Card
@@ -202,7 +204,7 @@ function HolderCard({
             ] as const
           ).map(([k, label]) => (
             <Field key={k} label={label}>
-              <input disabled={!edit} inputMode="numeric" value={src[k] ? String(src[k]) : ''} placeholder="0" onChange={(e) => setS(k, e.target.value)} />
+              <NumInput disabled={!edit} value={src[k] || null} placeholder="0" onChange={(v) => setS(k, v)} />
             </Field>
           ))}
         </div>
@@ -213,12 +215,12 @@ function HolderCard({
             {calc.tax === 0 && calc.taxable > 0 && <span className="text-xs text-emerald-700"> (below the tax-free limit / rebate)</span>}
           </div>
           <label className="mt-2 flex items-center gap-2 text-xs">
-            <input disabled={!edit} type="checkbox" className="w-auto" checked={override} onChange={(e) => (setOverride(e.target.checked), setInc(String(calc.taxable)))} /> Use my own taxable income
+            <input disabled={!edit} type="checkbox" className="w-auto" checked={override} onChange={(e) => (setOverride(e.target.checked), setInc(calc.taxable))} /> Use my own taxable income
             figure instead
           </label>
           {override && (
             <div className="mt-1 w-48">
-              <input disabled={!edit} inputMode="numeric" value={inc} onChange={(e) => setInc(e.target.value.replace(/[^\d]/g, ''))} />
+              <NumInput disabled={!edit} value={inc} onChange={setInc} />
             </div>
           )}
           <p className="mt-1 text-[11px] text-slate-500">Estimate only — family pension, HRA and other special cases aren't covered. Use the override if your ITR shows a different figure.</p>

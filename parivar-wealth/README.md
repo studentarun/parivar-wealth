@@ -1,6 +1,6 @@
 # Parivar Wealth
 
-Family portfolio tracker, tax planner and (soon) FIRE calculator. Runs free:
+Family portfolio tracker, tax planner and FIRE calculator. Runs free:
 
 | Piece | Free service | What it does |
 |---|---|---|
@@ -13,14 +13,19 @@ Family portfolio tracker, tax planner and (soon) FIRE calculator. Runs free:
 - **Stocks / ETFs:** NSE CM bhavcopy (official end-of-day close). Falls back to Yahoo only if NSE blocks the download.
 
 ## One-time setup
-1. Supabase → new project → SQL Editor → paste `supabase/schema.sql` → Run.
+1. Supabase → new project → SQL Editor → run these files in order: `supabase/schema.sql`, `migrate-002.sql`, `migrate-003.sql`, `migrate-003-storage.sql`.
 2. Supabase → Authentication → Providers → Email: turn **off** "Confirm email" (admin approves people inside the app instead).
 3. GitHub repo → Settings → Secrets and variables → Actions:
    - Variables: `SUPABASE_URL`, `SUPABASE_ANON_KEY`
    - Secret: `SUPABASE_SERVICE_KEY` (service_role key — only the nightly job uses it)
 4. GitHub repo → Settings → Pages → Source: **GitHub Actions**.
-5. Push to `main` → the app deploys. Open it, create your account (first account = admin), then **More → Import Excel**.
+5. Push to `main` → the app deploys. Open it, create your account (first account = admin), then **More → Update from Excel** (or **More → Backup & restore** if you have a backup file).
 6. Actions → "Nightly prices & SIPs" → Run workflow once to load today's prices.
+
+## Everyday use
+- **Update from Excel:** upload the same workbook as often as you like. Only new entries are added; corrections, duplicates and removed rows are shown before saving.
+- **Backup & restore:** one `.json` file with all data (and photos). It is not encrypted, so keep it private.
+- **SIPs:** added by the nightly job, and also when an app user with "add" permission opens the app, if the price is already stored.
 
 ## Develop
 ```
